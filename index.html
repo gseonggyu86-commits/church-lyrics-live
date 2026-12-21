@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="application-name" content="주찬양 자막 송출기">
+  <title>주찬양 자막 송출기 - 교회 예배 절단위 자막 콘솔</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" href="assets/app-icon.png">
+  <link rel="shortcut icon" href="assets/app-icon.ico">
+  <link rel="stylesheet" href="css/fonts.css">
+  <link rel="stylesheet" href="css/console.css">
+</head>
+<body class="mode-simple">
+
+  <!-- 상단 네비게이션 -->
+  <header class="app-header">
+    <div class="header-left">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <img src="assets/app-icon.png" alt="" width="38" height="38" class="brand-mark-img" decoding="async">
+        </div>
+        <div class="brand-text-wrap">
+          <span class="brand-title">주찬양 자막 송출기</span>
+          <div class="brand-sub-row">
+            <span class="brand-sub">절단위 교회 자막 전용 · 오프라인</span>
+            <button type="button" id="btnAppVersion" class="version-pill" title="현재 버전 · 클릭하면 새 업데이트를 확인합니다">v1.0.0</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 운영 모드 전환: 자막 위주(심플) ↔ 예배 전체 -->
+      <div class="mode-switch" role="group" aria-label="운영 모드 선택">
+        <button type="button" class="mode-switch-btn active" id="btnModeSimple" data-mode="simple" title="찬양 가사와 PPT 자막만 아주 심플하게 송출합니다">
+          🎵 자막 위주 (심플)
+        </button>
+        <button type="button" class="mode-switch-btn" id="btnModeFull" data-mode="full" title="찬양·성경·사도신경·교독문·설교·광고 등 예배 전체 순서를 구성합니다">
+          ⛪ 예배 전체
+        </button>
+      </div>
+    </div>
+
+    <div class="header-actions">
+      <input type="file" id="pptFileInput" accept=".pptx,.ppt,.ppsx,.pps,.pptm,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg,.txt" multiple hidden>
+      <button type="button" class="btn btn-ppt" id="btnOpenPptInput" title="파워포인트(.pptx, .ppt, .ppsx, .pps, .pptm), 악보 이미지, 가사 .txt 파일을 불러옵니다">
+        📂 PPT / 이미지 열기
+      </button>
+
+      <button type="button" class="btn" id="btnOpenLibrary" title="새찬송가 645장, 구찬송가·통일 558장, 교독문, 내 교회 보관함을 엽니다">
+        📖 보관함
+      </button>
+
+      <input type="file" id="jsonImportInput" accept=".json" hidden>
+      <button type="button" class="btn btn-sm" id="btnExportCue" title="오늘 준비한 예배 순서를 파일(.json)로 저장합니다">
+        💾 저장
+      </button>
+      <button type="button" class="btn btn-sm" id="btnImportCue" title="저장해 둔 예배 순서 파일(.json)을 불러옵니다">
+        📥 열기
+      </button>
+
+      <button type="button" class="btn btn-sm btn-ghost" id="btnOpenHelp" title="방송실 사용법 및 구형 PPT 변환 안내">
+        ❓ 도움말
+      </button>
+
+      <div class="screen-control-group" role="group" aria-label="성도용 예배 스크린 제어">
+        <button type="button" class="btn btn-primary" id="btnOpenScreen" title="확장 모니터(빔프로젝터/TV)에 성도용 예배 스크린을 원클릭으로 띄웁니다">
+          <span class="screen-status-dot" id="screenStatusDot"></span>
+          <span id="btnOpenScreenText">📺 스크린 띄우기</span>
+        </button>
+        <button type="button" class="btn btn-danger btn-screen-close" id="btnCloseScreen" disabled title="열려 있는 성도용 예배 스크린을 버튼 한 번으로 닫습니다">
+          ⏹️ 닫기
+        </button>
+        <button type="button" class="btn btn-sm btn-monitor-picker" id="btnMonitorMenu" popovertarget="monitorPopover" title="연결된 모니터 선택 및 다시 감지">
+          <span id="btnMonitorBadge">🖥️ ▾</span>
+        </button>
+      </div>
+
+      <div id="monitorPopover" popover="auto" class="monitor-popover">
+        <div class="monitor-pop-head">
+          <span>🖥️ 송출 모니터 선택</span>
+          <button type="button" class="btn btn-xs" id="btnRefreshMonitors" title="HDMI/빔프로젝터를 방금 연결했다면 다시 감지하세요">🔄 다시 감지</button>
+        </div>
+        <div class="monitor-pop-list" id="monitorListContainer">
+          <!-- JS 렌더링 -->
+        </div>
+        <div class="monitor-pop-section">
+          <span class="setting-label">스크린 표시 방식</span>
+          <div class="chip-row" id="screenDisplayModeRow">
+            <button type="button" class="chip-btn active" data-screen-fs="auto" title="확장 모니터면 전체화면, 1대뿐이면 창 모드로 자동 선택">⚡ 자동</button>
+            <button type="button" class="chip-btn" data-screen-fs="full" title="항상 테두리 없는 전체화면으로 띄웁니다">⛶ 전체화면</button>
+            <button type="button" class="chip-btn" data-screen-fs="window" title="이동 가능한 창 모드로 띄웁니다">🪟 창 모드</button>
+          </div>
+        </div>
+        <div class="monitor-pop-foot" id="monitorBridgeNote">
+          로컬 브리지 연결 상태를 확인하는 중...
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- 3단 워크스페이스 -->
+  <div class="workspace">
+
+    <!-- 1. 좌측: 오늘의 예배 순서 (큐시트) -->
+    <aside class="queue-panel">
+      <div class="panel-head">
+        <div class="panel-head-row">
+          <div class="panel-title">
+            <span class="simple-only">🎵 오늘의 찬양 목록</span>
+            <span class="full-only">📋 오늘의 예배 순서</span>
+            <span class="count-pill" id="queueCountPill">0</span>
+          </div>
+          <button type="button" class="btn btn-xs btn-ghost" id="btnClearQueue" title="목록 비우기">비우기</button>
+        </div>
+
+        <!-- 심플 모드용 빠른 추가 -->
+        <div class="quick-add-grid simple-only">
+          <button type="button" class="btn btn-sm btn-emerald" id="btnNewSongSimple">+ 새 자막 작성</button>
+          <button type="button" class="btn btn-sm" id="btnAddFromLibSimple">📖 찬양 찾기</button>
+        </div>
+
+        <!-- 예배 전체 모드용 빠른 순서 추가 템플릿 바 -->
+        <div class="quick-template-strip full-only">
+          <button type="button" class="quick-tpl-btn" data-quick-add="praise">🎵 찬양</button>
+          <button type="button" class="quick-tpl-btn" data-quick-add="scripture">📖 성경</button>
+          <button type="button" class="quick-tpl-btn" data-quick-add="templates">🙏 고백·기도</button>
+          <button type="button" class="quick-tpl-btn" data-quick-add="responsive">📜 교독문</button>
+          <button type="button" class="quick-tpl-btn" data-quick-add="title">🎤 설교제목</button>
+          <button type="button" class="quick-tpl-btn" data-quick-add="notice">📢 광고</button>
+        </div>
+      </div>
+
+      <div class="queue-list scroller" id="queueList">
+        <!-- JS 렌더링 -->
+      </div>
+
+      <div class="queue-footer">
+        <button type="button" class="btn btn-sm" style="flex: 1;" id="btnNewItemFooter">+ 직접 자막 만들기</button>
+      </div>
+    </aside>
+
+    <!-- 2. 중앙: 절단위 자막 송출 데크 -->
+    <main class="deck-panel">
+      <div class="deck-header">
+        <div class="deck-title-group">
+          <span class="cat-badge full-only" id="deckCategoryBadge">찬양</span>
+          <h2 class="deck-song-title" id="deckSongTitle">항목을 선택하거나 PPT 파일을 끌어다 놓으세요</h2>
+        </div>
+
+        <div class="deck-tools">
+          <button type="button" class="btn btn-sm btn-primary" id="btnBroadcastFirst" style="display: none;">
+            ▶ 1절 바로 송출
+          </button>
+          <button type="button" class="btn btn-sm" id="btnToggleHymnVersion" style="display: none;" title="새찬송가 / 통일찬송가(구) 가사 전환 (단축키: V)">
+            📖 구가사 (V)
+          </button>
+          <button type="button" class="btn btn-sm" id="btnToggleSlideBg" style="display: none;" title="PPT 원본 바탕그림 표시 켜기/끄기">
+            🖼️ 바탕그림 ON
+          </button>
+          <button type="button" class="btn btn-sm" id="btnToggleSheetMode" style="display: none;" title="큰 글자 가사 자막 ↔ 공식 악보+가사 전환 (단축키: M)">
+            🎼 악보 보기 (M)
+          </button>
+          <button type="button" class="btn btn-sm" id="btnToggleDarkSheet" style="display: none;" title="악보 이미지를 어두운 배경(눈부심 방지) 또는 밝은 배경으로 전환합니다">
+            🌙 어두운 악보
+          </button>
+          <button type="button" class="btn btn-sm" id="btnQuickRenameMode" title="각 슬라이드의 첫 구절 표시를 카드 위에서 빠르게 입력합니다">
+            🏷️ 첫구절 표시
+          </button>
+          <button type="button" class="btn btn-sm" id="btnEditCurrentItem" title="현재 항목 제목 및 전체 절 편집">
+            ✎ 편집
+          </button>
+        </div>
+      </div>
+
+      <!-- 오송출 방지 안전 배너 (현재 보고 있는 곡 ≠ 실제 송출 중인 곡) -->
+      <div class="standby-banner hidden" id="standbyBanner">
+        <span id="standbyBannerText">👀 준비 화면입니다. 원하는 절 카드를 클릭하면 성도 스크린에 즉시 송출됩니다.</span>
+        <button type="button" class="btn btn-xs btn-primary" id="btnStandbyGoLive">▶ 1절 송출 시작</button>
+      </div>
+
+      <!-- 빠른 절 바로가기 바 (1절 · 2절 · 3절 · 후렴 · 아멘 등 원클릭 반복/점프) -->
+      <div class="quick-jump-bar hidden" id="quickJumpBar" aria-label="절 바로가기">
+        <!-- JS 렌더링 -->
+      </div>
+
+      <!-- 절단위 카드 그리드 -->
+      <div class="verse-grid-wrap scroller">
+        <div class="verse-grid" id="verseGrid">
+          <!-- JS 렌더링 -->
+        </div>
+      </div>
+
+      <!-- 하단 대형 송출 제어 바 -->
+      <div class="deck-nav-bar">
+        <div class="nav-primary-group">
+          <button type="button" class="btn btn-nav-big" id="btnPrevSlide" title="이전 절 (← / PageUp)">
+            ◀ 이전 절
+          </button>
+          <button type="button" class="btn btn-nav-big btn-primary" id="btnNextSlide" title="다음 절 (→ / PageDown / Space)">
+            다음 절 ▶
+          </button>
+          <button type="button" class="btn btn-nav-big btn-danger" id="btnToggleBlank" title="화면을 완전히 검게 가립니다 (단축키: B)">
+            🕶️ 암전 (B)
+          </button>
+          <button type="button" class="btn btn-nav-big btn-warn" id="btnToggleHideText" title="배경은 유지하고 자막 글자만 잠시 숨깁니다 (단축키: H)">
+            🙈 자막숨김 (H)
+          </button>
+        </div>
+
+        <div class="shortcut-hint-bar">
+          <span><span class="kbd">←</span> <span class="kbd">→</span> <span class="kbd">Space</span> 이전/다음</span>
+          <span><span class="kbd">1</span>~<span class="kbd">5</span> 해당 절</span>
+          <span><span class="kbd">C</span> 후렴</span>
+          <span><span class="kbd">M</span> 가사/악보</span>
+          <span><span class="kbd">B</span> 암전</span>
+          <span><span class="kbd">H</span> 자막숨김</span>
+        </div>
+      </div>
+    </main>
+
+    <!-- 3. 우측: 실시간 1:1 스크린 모니터 & 화면 설정 -->
+    <aside class="monitor-panel scroller">
+      <div class="monitor-card">
+        <div class="monitor-card-head">
+          <span class="on-air-badge">
+            <span class="on-air-dot"></span>
+            <span>실시간 성도 스크린 (LIVE)</span>
+          </span>
+          <span id="liveSlideCounter" style="color: var(--blue);">대기 중</span>
+        </div>
+
+        <div class="live-preview-stage theme-black" id="livePreviewStage" title="클릭하면 예배 스크린 창을 열거나 앞으로 가져옵니다">
+          <div class="preview-bg-img" id="previewBgImg"></div>
+          <div class="preview-bg-dim" id="previewBgDim"></div>
+          <div class="preview-inner-head" id="previewInnerHead">
+            <span id="previewHeadTitle">예배 자막 대기 중</span>
+            <span id="previewHeadSec">준비</span>
+          </div>
+          <div class="preview-inner-body" id="previewInnerBody">
+            좌측 목록에서 절 카드를 클릭하면&#10;이곳과 예배당 스크린에 동시 송출됩니다.
+          </div>
+          <img class="preview-slide-img" id="previewSlideImg" alt="송출 이미지 미리보기">
+          <div class="preview-overlay-state" id="previewOverlayState">
+            <span id="previewOverlayIcon">⚫</span>
+            <span id="previewOverlayLabel">암전 중 (BLANK)</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 다음 절 미리보기 -->
+      <div class="next-preview-box" id="nextPreviewBox" title="클릭하면 다음 절을 즉시 송출합니다">
+        <div class="next-preview-label">
+          <span>⏭ 다음 절 미리보기</span>
+          <span id="nextPreviewSecName">-</span>
+        </div>
+        <div class="next-preview-stage" id="nextPreviewStage" hidden>
+          <div class="next-preview-bg" id="nextPreviewBg"></div>
+          <img class="next-preview-img" id="nextPreviewImg" alt="다음 절 슬라이드 미리보기">
+        </div>
+        <div class="next-preview-text" id="nextPreviewText">다음 절이 없습니다.</div>
+      </div>
+
+      <!-- 송출 화면 설정 -->
+      <section class="settings-card" aria-label="예배 스크린 화면 설정">
+        <div class="settings-title">🎨 예배 스크린 화면 설정</div>
+
+        <div class="setting-row">
+          <span class="setting-label">배경 테마</span>
+          <div class="chip-row" id="themeChipRow">
+            <button type="button" class="chip-btn active" data-theme="black">검정</button>
+            <button type="button" class="chip-btn" data-theme="navy">네이비</button>
+            <button type="button" class="chip-btn" data-theme="warm">암갈색</button>
+            <button type="button" class="chip-btn" data-theme="forest">딥그린</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-row-inline">
+            <span class="setting-label">교회 배경 그림</span>
+            <div style="display: flex; gap: 5px;">
+              <input type="file" id="customBgInput" accept="image/*" hidden>
+              <button type="button" class="btn btn-xs" id="btnPickCustomBg">🖼️ 그림 선택</button>
+              <button type="button" class="btn btn-xs btn-danger" id="btnClearCustomBg" style="display: none;">해제</button>
+            </div>
+          </div>
+          <div class="setting-row-inline" id="bgDimRow" style="display: none;">
+            <span class="setting-label">배경 어둡기</span>
+            <input type="range" id="bgDimSlider" min="0.15" max="0.82" step="0.05" value="0.52" style="width: 140px;">
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <span class="setting-label">악보 화면 (눈부심 방지)</span>
+          <div class="chip-row" id="sheetStyleChipRow">
+            <button type="button" class="chip-btn active" data-sheet-style="dark" title="흰 바탕을 투명하게 빼고 음표·가사만 예배 배경 테마/그림 위에 합성합니다">🌙 배경 합성</button>
+            <button type="button" class="chip-btn" data-sheet-style="warm" title="눈부심을 줄인 부드러운 미색 종이톤으로 표시합니다">📜 미색 종이</button>
+            <button type="button" class="chip-btn" data-sheet-style="bright" title="악보 원본 그대로 흰 바탕에 표시합니다">☀️ 밝은 원본</button>
+          </div>
+          <div class="setting-row-inline" id="sheetBrightnessRow">
+            <span class="setting-label">악보 밝기</span>
+            <div style="display: flex; align-items: center; gap: 6px;">
+              <input type="range" id="sheetBrightnessSlider" min="0.55" max="1.20" step="0.05" value="1.0" style="width: 122px;" aria-label="악보 밝기">
+              <span id="sheetBrightnessLabel" style="font-size: 11px; font-weight: 800; color: var(--blue); min-width: 34px; text-align: right;">100%</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <span class="setting-label">글꼴</span>
+          <div class="chip-row" id="fontChipRow">
+            <button type="button" class="chip-btn active" data-font="sans">고딕 (선명)</button>
+            <button type="button" class="chip-btn" data-font="serif">명조 (부드러움)</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <span class="setting-label">자막 외곽선 (선명도)</span>
+          <div class="chip-row" id="outlineChipRow">
+            <button type="button" class="chip-btn active" data-outline="normal" title="순백 글자 뒤에 깔끔한 검은 외곽선을 넣어 선명하게 표시합니다">✨ 선명</button>
+            <button type="button" class="chip-btn" data-outline="bold" title="밝은 교회 배경 사진 위에서도 또렷하게 보이도록 굵은 테두리를 넣습니다">⬛ 굵게</button>
+            <button type="button" class="chip-btn" data-outline="none" title="외곽선 없이 부드러운 그림자만 사용합니다">없음</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-row-inline">
+            <span class="setting-label">자막 글자 크기</span>
+            <span id="fontScaleLabel" style="font-size: 12px; font-weight: 800; color: var(--blue);">100%</span>
+          </div>
+          <div class="font-scale-controls">
+            <button type="button" class="btn btn-xs" id="btnFontSmaller">A-</button>
+            <input type="range" id="fontScaleSlider" min="0.7" max="1.5" step="0.05" value="1.0" aria-label="자막 글자 크기">
+            <button type="button" class="btn btn-xs" id="btnFontLarger">A+</button>
+          </div>
+        </div>
+
+        <div class="setting-row-inline">
+          <label class="toggle-label">
+            <input type="checkbox" id="chkShowHeader" checked>
+            <span>상단 제목·절 표시</span>
+          </label>
+          <label class="toggle-label">
+            <input type="checkbox" id="chkFadeEnabled" checked>
+            <span>부드러운 전환</span>
+          </label>
+        </div>
+      </section>
+    </aside>
+  </div>
+
+  <!-- 드래그 & 드롭 오버레이 -->
+  <div class="drop-overlay" id="dropOverlay" aria-hidden="true">
+    <div class="drop-overlay-box">
+      <div style="font-size: 46px;">📂</div>
+      <h2>여기에 파일을 놓으세요</h2>
+      <p>.pptx · .ppt · .ppsx · .pps · .pptm · 악보/광고 이미지(.png/.jpg) · 가사(.txt) · 예배순서(.json)</p>
+    </div>
+  </div>
+
+  <!-- =======================================================================
+       모달 1: 찬양 · 찬송가 · 예배 템플릿 통합 보관함 (<dialog>)
+       ======================================================================= -->
+  <dialog id="libraryDialog" class="dialog-wide" closedby="any" aria-labelledby="libraryDialogTitle">
+    <div class="dialog-head">
+      <h1 id="libraryDialogTitle">📖 찬양 · 찬송가 · 예배 템플릿 보관함</h1>
+      <button type="button" class="btn btn-xs" data-close-dialog="libraryDialog" aria-label="닫기">✕ 닫기</button>
+    </div>
+    <div class="dialog-body">
+      <div class="tab-bar" id="libraryTabBar">
+        <button type="button" class="tab-btn active" data-lib-tab="hymns-new">📖 새찬송가 (<span id="cntLibHymnsNew">645</span>)</button>
+        <button type="button" class="tab-btn" data-lib-tab="hymns-old">📜 구찬송가·통일 (<span id="cntLibHymnsOld">558</span>)</button>
+        <button type="button" class="tab-btn" data-lib-tab="responsive">🗣️ 교독문 (<span id="cntLibResponsive">137</span>)</button>
+        <button type="button" class="tab-btn" data-lib-tab="custom">⭐ 내 교회 보관함 (<span id="cntLibCustom">0</span>)</button>
+        <button type="button" class="tab-btn" data-lib-tab="templates">⛪ 예배 템플릿 (<span id="cntLibTemplates">0</span>)</button>
+      </div>
+
+      <input type="search" class="input-field" id="librarySearchInput" placeholder="🔍 찬양 제목, 찬송가 장수(예: 305, 79), 가사 첫줄 검색..." autofocus>
+
+      <div class="range-jump-bar" id="libraryRangeBar" style="display: none;">
+        <!-- 장수 구간 빠른 이동 (1~100, 101~200...) -->
+      </div>
+
+      <div class="lib-list scroller" id="libraryListContainer">
+        <!-- JS 렌더링 -->
+      </div>
+
+      <!-- 현재 목록에 담긴 항목 실시간 확인 트레이 (창을 닫지 않고 추가 여부 확인 및 즉시 제거) -->
+      <div class="lib-queue-tray" id="libraryQueueTray">
+        <div class="lib-queue-tray-head">
+          <span class="lib-queue-tray-title">
+            📋 현재 담긴 목록 <span class="count-pill" id="libTrayCount">0</span>
+          </span>
+          <span class="lib-status-msg" id="libStatusMsg" role="status" aria-live="polite">
+            원하는 항목을 누르면 창을 닫지 않고도 아래 목록에서 바로 확인할 수 있습니다.
+          </span>
+        </div>
+        <div class="lib-queue-chips" id="libQueueChips" aria-label="현재 예배 순서에 담긴 항목">
+          <!-- JS 렌더링 -->
+        </div>
+      </div>
+    </div>
+    <div class="dialog-foot">
+      <span style="font-size: 12px; color: var(--text-muted);">여러 곡을 연속으로 추가한 뒤 완료 버튼을 누르세요.</span>
+      <button type="button" class="btn btn-primary" id="btnCloseLibraryDone" data-close-dialog="libraryDialog">✅ 완료 · 닫기</button>
+    </div>
+  </dialog>
+
+  <!-- =======================================================================
+       모달 2: 자막 / 예배 순서 작성 & 편집기 (<dialog>)
+       ======================================================================= -->
+  <dialog id="editorDialog" class="dialog-wide" closedby="closerequest" aria-labelledby="editorDialogTitle">
+    <div class="dialog-head">
+      <h1 id="editorDialogTitle">✎ 자막 작성 및 편집</h1>
+      <button type="button" class="btn btn-xs" data-close-dialog="editorDialog" aria-label="닫기">✕ 닫기</button>
+    </div>
+    <div class="dialog-body scroller">
+      <div class="form-grid-2">
+        <div>
+          <label class="form-label" for="edItemTitle">제목 (예: 은혜, 사도신경, 요한복음 3:16)</label>
+          <input type="text" class="input-field" id="edItemTitle" placeholder="제목을 입력하세요" autofocus>
+        </div>
+        <div class="form-grid-2">
+          <div>
+            <label class="form-label" for="edItemCategory">순서 분류</label>
+            <select class="select-field" id="edItemCategory">
+              <option value="찬양">🎵 찬양</option>
+              <option value="새찬송가">📖 새찬송가</option>
+              <option value="구찬송가">📜 구찬송가 (통일)</option>
+              <option value="찬송가">📖 찬송가</option>
+              <option value="말씀/성경">📖 말씀/성경</option>
+              <option value="고백/기도">🙏 고백/기도</option>
+              <option value="안내/광고">📢 안내/광고</option>
+              <option value="PPT/이미지">🖼️ PPT/이미지</option>
+            </select>
+          </div>
+          <div>
+            <label class="form-label" for="edItemLayout">화면 서식</label>
+            <select class="select-field" id="edItemLayout">
+              <option value="text">절단위 기본 자막 (찬양/기도)</option>
+              <option value="scripture">성경봉독 (상단 장·절 강조)</option>
+              <option value="responsive">교독문 (인도자/회중 색구분)</option>
+              <option value="title">설교 제목 / 예배 안내 카드</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- 빠른 가사/성경 통째로 붙여넣기 자동 분할 도우미 -->
+      <details class="bulk-helper-box" id="bulkPasteDetails">
+        <summary style="cursor: pointer; font-size: 12.5px; font-weight: 800; color: #7dd3fc;">
+          ⚡ 가사·성경 통째로 붙여넣어 자동으로 절 나누기 (펼치기)
+        </summary>
+        <textarea class="textarea-field" id="edBulkTextarea" rows="5" placeholder="가사나 성경 본문을 여기에 붙여넣으세요.&#10;빈 줄로 절을 구분하거나 아래 자동 분할 버튼을 누르면 절 카드가 한 번에 만들어집니다."></textarea>
+        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+          <button type="button" class="btn btn-xs btn-primary" id="btnBulkSplitBlank">빈 줄 기준으로 절 나누기</button>
+          <button type="button" class="btn btn-xs" id="btnBulkSplit2Lines">2줄씩 자동 나누기</button>
+          <button type="button" class="btn btn-xs" id="btnBulkSplit4Lines">4줄씩 자동 나누기</button>
+          <button type="button" class="btn btn-xs btn-emerald" id="btnBulkSplitScripture">📖 성경 절 번호(1, 2, 3...)로 나누기</button>
+        </div>
+      </details>
+
+      <!-- 절(슬라이드) 개별 편집 목록 -->
+      <div style="display: flex; align-items: center; justify-content: space-between;">
+        <span style="font-size: 12.5px; font-weight: 800; color: #f8fafc;">절(슬라이드) 목록</span>
+        <div style="display: flex; gap: 6px;">
+          <input type="file" id="edSlideImageInput" accept="image/*" hidden>
+          <button type="button" class="btn btn-xs" id="btnEdAddImageSlide">🖼️ 이미지(악보) 절 추가</button>
+          <button type="button" class="btn btn-xs btn-emerald" id="btnEdAddTextSlide">+ 텍스트 절 추가</button>
+        </div>
+      </div>
+
+      <div class="editor-slides-list" id="edSlidesContainer">
+        <!-- JS 렌더링 -->
+      </div>
+    </div>
+    <div class="dialog-foot">
+      <label class="toggle-label">
+        <input type="checkbox" id="chkSaveToCustomLib" checked>
+        <span>⭐ 내 교회 보관함에도 함께 저장 (다음 주에도 재사용)</span>
+      </label>
+      <div style="display: flex; gap: 8px;">
+        <button type="button" class="btn" data-close-dialog="editorDialog">취소</button>
+        <button type="button" class="btn btn-primary" id="btnSaveEditor">💾 저장하고 적용</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- =======================================================================
+       모달 3: PPT / PPTX / 이미지 불러오기 확인 (<dialog>)
+       ======================================================================= -->
+  <dialog id="pptImportDialog" class="dialog-wide" closedby="any" aria-labelledby="pptImportTitle">
+    <div class="dialog-head">
+      <h1 id="pptImportTitle">📂 PPT / 이미지 불러오기 미리보기</h1>
+      <button type="button" class="btn btn-xs" data-close-dialog="pptImportDialog" aria-label="닫기">✕ 닫기</button>
+    </div>
+    <div class="dialog-body scroller">
+      <div id="pptImportSummary" style="font-size: 13px; color: var(--text-sub);"></div>
+      <div id="pptImportInfo" class="ppt-info-box" style="display: none;"></div>
+      <div id="pptImportWarnings" class="ppt-warning-box" style="display: none;"></div>
+
+      <div id="pptImportModeBox" style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: var(--bg-card); padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);">
+        <span id="pptImportModeLabel" style="font-size: 12.5px; font-weight: 800;">가져오기 방식:</span>
+        <div class="chip-row" id="pptModeChips" style="flex: 1; max-width: 680px;">
+          <!-- 파일 유형(PowerPoint 원본 렌더링 vs 텍스트 PPT vs 악보 이미지 PPT)에 맞춰 동적 렌더링 -->
+        </div>
+      </div>
+
+      <div id="pptF5OptionsBar" class="ppt-f5-options-bar" style="display: none;">
+        <label class="toggle-label" title="F5 슬라이드쇼용 절 이동 버튼(①②③④), 장수 점프 바(1-90 등), 슬라이드 번호(1/16)를 자동으로 숨깁니다">
+          <input type="checkbox" id="chkPptHideF5Buttons" checked>
+          <span>🧹 F5 이동 버튼 자동 제거 (①②③, 1-90, 1/16 등)</span>
+        </label>
+        <label class="toggle-label" title="PowerPoint에서 숨기기 처리된 슬라이드를 건너뜁니다">
+          <input type="checkbox" id="chkPptSkipHidden" checked>
+          <span>👁️ 숨긴 슬라이드 제외</span>
+        </label>
+      </div>
+
+      <div id="pptImportItemsPreview" class="scroller" style="display: flex; flex-direction: column; gap: 12px; max-height: 46vh;">
+        <!-- JS 렌더링 -->
+      </div>
+    </div>
+    <div class="dialog-foot">
+      <label class="toggle-label">
+        <input type="checkbox" id="chkPptSaveToLib" checked>
+        <span>⭐ 내 교회 보관함에도 함께 저장 (다음 주에 바로 불러오기)</span>
+      </label>
+      <div style="display: flex; gap: 8px;">
+        <button type="button" class="btn" data-close-dialog="pptImportDialog">취소</button>
+        <button type="button" class="btn btn-primary" id="btnConfirmPptImport">✅ 예배 순서에 추가</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- =======================================================================
+       모달 4: 방송실 사용 안내 & 구형 PPT 변환 도우미 (<dialog>)
+       ======================================================================= -->
+  <dialog id="helpDialog" closedby="any" aria-labelledby="helpDialogTitle">
+    <div class="dialog-head">
+      <h1 id="helpDialogTitle">❓ 교회 방송실 간단 사용 안내</h1>
+      <button type="button" class="btn btn-xs" data-close-dialog="helpDialog" aria-label="닫기">✕ 닫기</button>
+    </div>
+    <div class="dialog-body scroller" style="font-size: 13px; line-height: 1.65; color: var(--text-sub);">
+      <div style="background: var(--bg-card); padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border);">
+        <strong style="color: #7dd3fc;">1. 빔프로젝터 / TV 연결 (확장 모니터 원클릭 송출)</strong>
+        <p style="margin-top: 4px;">
+          ① Windows 디스플레이 설정을 <b>[확장]</b>으로 맞추고, 바탕화면 아이콘(또는 <b>[교회자막_실행.bat]</b>)으로 앱을 실행합니다.<br>
+          ② 우측 상단 <b>[📺 2번 확장 띄우기]</b> 버튼을 한 번만 누르면 수동 드래그나 F11 없이 2번 확장 모니터에 곧바로 전체화면 송출이 시작됩니다.<br>
+          ③ 예배를 마치거나 화면을 내릴 때는 바로 옆 <b>[⏹️ 닫기]</b> 버튼을 한 번 누르면 즉시 닫힙니다. 모니터가 3대 이상이거나 케이블을 나중에 연결했다면 <b>[🖥️ ▾]</b> 버튼에서 모니터를 선택하거나 <b>[🔄 다시 감지]</b>를 누르세요.
+        </p>
+      </div>
+
+      <div style="background: var(--bg-card); padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border);">
+        <strong style="color: #fde68a;">2. 교회 파워포인트(.ppt / .pptx / .ppsx / .pps) 쓰는 법</strong>
+        <p style="margin-top: 4px;">
+          • <b>PowerPoint가 설치된 PC (로컬 브리지 실행 시)</b>: 파일을 끌어다 놓기만 하면 <b>배경·악보·글꼴 100% 원본 그대로</b> 고화질 변환되어 들어오며, F5 송출용 이동 버튼(<code>①②③</code>, <code>1-90</code>, <code>1/16</code> 등)과 숨긴 슬라이드도 자동으로 깔끔하게 정리됩니다.<br>
+          • <b>PowerPoint가 없는 PC</b>: 내장 오프라인 파서가 슬라이드 마스터 배경과 가사를 추출하며 F5 버튼 텍스트를 자동 걸러냅니다. 복잡한 구형 <code>.ppt</code>는 PowerPoint가 있는 PC에서 폴더의 <b>[PPT_고화질_변환도우미.bat]</b>으로 PNG 변환 후 불러올 수도 있습니다.
+        </p>
+      </div>
+
+      <div style="background: var(--bg-card); padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border);">
+        <strong style="color: #6ee7b7;">3. 집에서 준비 → 교회 PC로 옮기기</strong>
+        <p style="margin-top: 4px;">
+          집에서 예배 순서를 모두 만든 뒤 상단 <b>[💾 저장]</b>을 누르면 <code>예배순서_날짜.json</code> 파일 1개가 만들어집니다. 이 파일만 카톡이나 USB로 교회 PC에 옮겨 <b>[📥 열기]</b>를 누르면 PPT 이미지까지 통째로 그대로 열립니다.
+        </p>
+      </div>
+
+      <div style="background: var(--bg-card); padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border);">
+        <strong style="color: #ffffff;">4. 실전 단축키</strong>
+        <p style="margin-top: 4px;">
+          <span class="kbd">→</span> / <span class="kbd">Space</span> / <span class="kbd">PageDown</span> : 다음 절 &nbsp;|&nbsp;
+          <span class="kbd">←</span> / <span class="kbd">PageUp</span> : 이전 절<br>
+          <span class="kbd">1</span> ~ <span class="kbd">5</span> : 1절~5절 첫 화면으로 즉시 이동 &nbsp;|&nbsp;
+          <span class="kbd">C</span> : 후렴으로 바로 이동<br>
+          <span class="kbd">B</span> : 암전(검은 화면) &nbsp;|&nbsp;
+          <span class="kbd">H</span> : 배경 유지·자막만 숨김 &nbsp;|&nbsp;
+          <span class="kbd">V</span> : 찬송가 새/구가사 전환
+        </p>
+      </div>
+    </div>
+    <div class="dialog-foot">
+      <span style="font-size: 12px; color: var(--text-muted);">주찬양 자막 송출기 · 무설치 오프라인 전용</span>
+      <button type="button" class="btn btn-primary" data-close-dialog="helpDialog">확인</button>
+    </div>
+  </dialog>
+
+  <!-- =======================================================================
+       모달 5: 삭제 확인 다이얼로그 (<dialog>, 안전한 취소 버튼에 autofocus)
+       ======================================================================= -->
+  <dialog id="confirmDialog" class="dialog-confirm" closedby="closerequest" aria-labelledby="confirmDialogTitle">
+    <div class="dialog-head">
+      <h1 id="confirmDialogTitle">🗑️ 삭제 확인</h1>
+    </div>
+    <div class="dialog-body">
+      <p class="confirm-target-name" id="confirmDialogTarget"></p>
+      <p class="confirm-detail-msg" id="confirmDialogMessage"></p>
+    </div>
+    <form method="dialog" class="dialog-foot confirm-foot">
+      <button type="submit" value="cancel" class="btn" id="btnConfirmCancel" autofocus>취소</button>
+      <button type="submit" value="confirm" class="btn btn-danger active" id="btnConfirmOk">🗑️ 삭제</button>
+    </form>
+  </dialog>
+
+  <!-- =======================================================================
+       모달 6: PPT / 파일 분석 진행 중 모달 (<dialog>)
+       ======================================================================= -->
+  <dialog id="pptLoadingDialog" class="dialog-loading" closedby="none" aria-labelledby="pptLoadingTitle" aria-describedby="pptLoadingDesc">
+    <div class="dialog-body loading-dialog-body" aria-busy="true">
+      <div class="loading-spinner" aria-hidden="true"></div>
+      <h1 id="pptLoadingTitle" class="loading-dialog-title">📂 PowerPoint 원본 화질로 슬라이드를 분석하고 있습니다...</h1>
+      <div id="pptLoadingFile" class="loading-dialog-file" hidden></div>
+      <p id="pptLoadingDesc" class="loading-dialog-desc">
+        잠시만 기다려 주세요. 분석이 끝나면 미리보기 창이 자동으로 열립니다.
+      </p>
+      <div class="loading-progress-track" aria-hidden="true">
+        <div class="loading-progress-bar"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast-region" role="region" aria-label="알림">
+    <div class="toast" id="appToast" popover="manual">
+      <span class="toast-text" id="appToastText"></span>
+      <button type="button" class="toast-close" id="btnCloseToast" popovertarget="appToast" popovertargetaction="hide" aria-label="알림 닫기">✕</button>
+    </div>
+  </div>
+  <div class="sr-only" id="appSrLive" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- 오프라인 스크립트 로드 (순서 유지) -->
+  <script src="data/lyrics_library.js"></script>
+  <script src="data/hymns_new_645.js"></script>
+  <script src="data/hymns_old_558.js"></script>
+  <script src="data/responsive_readings.js"></script>
+  <script src="js/storage.js"></script>
+  <script src="js/screen-sync.js"></script>
+  <script src="js/pptx-importer.js"></script>
+  <script src="js/editor.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

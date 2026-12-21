@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>주찬양 예배 스크린 (성도용 송출 화면)</title>
+  <link rel="icon" type="image/png" href="assets/app-icon.png">
+  <link rel="shortcut icon" href="assets/app-icon.ico">
+  <link rel="preload" href="assets/fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/fonts.css">
+  <link rel="stylesheet" href="css/screen.css">
+</head>
+<body class="theme-black font-sans outline-normal">
+
+  <!-- 배경 레이어 -->
+  <div class="bg-layer" aria-hidden="true"></div>
+  <div class="bg-image-layer" id="bgImageLayer" aria-hidden="true"></div>
+  <div class="bg-dim-layer" id="bgDimLayer" aria-hidden="true"></div>
+
+  <!-- 텍스트 자막 스테이지 -->
+  <div class="stage-root" id="stageRoot">
+    <header class="screen-header" id="screenHeader">
+      <div class="header-title-group">
+        <span class="header-song-title" id="headerSongTitle">예배 자막 대기 중</span>
+        <span class="header-section-badge" id="headerSectionBadge">준비</span>
+      </div>
+      <span class="header-category-tag" id="headerCategoryTag" style="display: none;">찬양</span>
+    </header>
+
+    <main class="text-stage" id="textStage">
+      <div class="slide-content" id="slideContent">
+        <div class="lyric-lines" style="--base-lyric-size: 62px;">
+          <div class="lyric-row">예배를 준비하고 있습니다</div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- 이미지 / 악보 / PPT 슬라이드 그림 스테이지 -->
+  <div class="image-stage" id="imageStage">
+    <img id="slideImageEl" alt="예배 슬라이드 이미지">
+  </div>
+
+  <!-- 암전 (완전 검은 화면) -->
+  <div class="blank-overlay" aria-hidden="true"></div>
+
+  <!-- 마우스 움직일 때만 잠깐 보이는 안내 바 -->
+  <div class="screen-footer-hint" id="footerHint">
+    <span id="footerHintText">이 창을 빔프로젝터/TV 화면으로 옮긴 뒤 <b>F11</b> 또는 우측 버튼으로 전체화면을 켜세요 &bull; [←/→] 절 이동 &bull; [B] 암전 &bull; [H] 자막숨김</span>
+    <div class="footer-hint-actions">
+      <button type="button" class="fullscreen-prompt-btn" id="btnEnterFullscreen">⛶ 전체화면 전환</button>
+      <button type="button" class="close-screen-hint-btn" id="btnCloseScreenHint" style="display: none;">⏹️ 스크린 닫기</button>
+    </div>
+  </div>
+
+  <script src="js/screen-sync.js"></script>
+  <script>
+    (function () {
+      'use strict';
+
+      const params = new URLSearchParams(window.location.search || '');
+      const isBridgeManaged = params.get('bridge') === '1';
+      const isKioskMode = isBridgeManaged && params.get('fs') === '1';
+
+      const body = document.body;
+      const bgImageLayer = document.getElementById('bgImageLayer');
+      const bgDimLayer = document.getElementById('bgDimLayer');
+      const screenHeader = document.getElementById('screenHeader');
+      const headerSongTitle = document.getElementById('headerSongTitle');
+      const headerSectionBadge = document.getElementById('headerSectionBadge');
+      const headerCategoryTag = document.getElementById('headerCategoryTag');
+      const slideContent = document.getElementById('slideContent');
+      const imageStage = document.getElementById('imageStage');
+      const slideImageEl = document.getElementById('slideImageEl');
+      const footerHintText = document.getElementById('footerHintText');
+      const btnEnterFullscreen = document.getElementById('btnEnterFullscreen');
+      const btnCloseScreenHint = document.getElementById('btnCloseScreenHint');
+
+      if (isBridgeManaged) {
+        btnCloseScreenHint.style.display = '';
+        if (isKioskMode) {
+          btnEnterFullscreen.style.display = 'none';
+          footerHintText.innerHTML = '확장 모니터 자동 전체화면 송출 중 &bull; 콘솔에서 <b>[⏹️ 스크린 닫기]</b> 또는 우측 버튼으로 닫을 수 있습니다';
+        } else {
+          footerHintText.innerHTML = '성도용 예배 스크린 창 &bull; [←/→] 절 이동 &bull; [B] 암전 &bull; [H] 자막숨김';
+        }
+      } else {
+        body.classList.add('show-hint');
+      }
+
+      let currentRenderKey = '';
+      let lastRenderedData = null;
+      let fadeTimer = null;
+      let idleTimer = null;
+      let currentSettings = {
+        theme: 'black',
+        fontFamily: 'sans',
+        fontScale: 1.0,
+        textOutline: 'normal',
+        showHeader: true,
+        customBgImage: '',
+        bgDim: 0.52,
+        fadeEnabled: true,
+        sheetStyle: 'dark',
+        sheetBrightness: 1.0
+      };
+
+      function showHintTemporarily() {
+        body.classList.add('show-hint');
+        body.classList.remove('cursor-hidden');
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+          body.classList.remove('show-hint');
+          body.classList.add('cursor-hidden');
+        }, 2400);
+      }
+
+      window.addEventListener('mousemove', showHintTemporarily);
+      window.addEventListener('mousedown', showHintTemporarily);
+      if (!isKioskMode) {
+        showHintTemporarily();
+      } else {
+        body.classList.add('cursor-hidden');
+      }
+
+      btnEnterFullscreen.addEventListener('click', () => {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen().catch(() => {});
+        } else {
+          document.exitFullscreen().catch(() => {});
+        }
+      });
+
+      btnCloseScreenHint.addEventListener('click', () => {
+        if (isBridgeManaged) {
+          fetch('/api/screen/close', { method: 'POST' }).catch(() => {});
+        }
+        window.close();
+      });
+
+      document.addEventListener('fullscreenchange', () => {
+        btnEnterFullscreen.textContent = document.fullscreenElement ? '⛶ 전체화면 해제' : '⛶ 전체화면 전환';
+      });
+
+      function applySettings(settings) {
+        if (!settings || typeof settings !== 'object') return;
+        currentSettings = Object.assign({}, currentSettings, settings);
+
+        // 테마 적용
+        body.classList.remove('theme-black', 'theme-navy', 'theme-warm', 'theme-forest');
+        const theme = ['black', 'navy', 'warm', 'forest'].includes(currentSettings.theme)
+          ? currentSettings.theme
+          : 'black';
+        body.classList.add('theme-' + theme);
+
+        // 서체 적용
+        body.classList.remove('font-sans', 'font-serif');
+        body.classList.add(currentSettings.fontFamily === 'serif' ? 'font-serif' : 'font-sans');
+
+        // 자막 외곽선(선명도) 적용
+        body.classList.remove('outline-normal', 'outline-bold', 'outline-none');
+        const outline = ['normal', 'bold', 'none'].includes(currentSettings.textOutline)
+          ? currentSettings.textOutline
+          : 'normal';
+        body.classList.add('outline-' + outline);
+
+        // 글자 크기 스케일
+        const scale = Math.max(0.6, Math.min(1.8, Number(currentSettings.fontScale) || 1.0));
+        document.documentElement.style.setProperty('--font-scale', String(scale));
+
+        // 배경 어둡기
+        const dim = Math.max(0.1, Math.min(0.85, Number(currentSettings.bgDim ?? 0.52)));
+        document.documentElement.style.setProperty('--bg-dim', String(dim));
+
+        // 악보 밝기
+        const sheetBr = Math.max(0.55, Math.min(1.2, Number(currentSettings.sheetBrightness) || 1.0));
+        document.documentElement.style.setProperty('--sheet-brightness', String(sheetBr));
+
+        // 페이드 전환
+        body.classList.toggle('no-fade', currentSettings.fadeEnabled === false);
+
+        // 상단 헤더 표시 여부
+        screenHeader.classList.toggle('hidden', currentSettings.showHeader === false);
+        imageStage.classList.toggle('no-header-pad', currentSettings.showHeader === false);
+      }
+
+      function applyBackground(slideBgImage, useSlideBg) {
+        const activeBg = (useSlideBg && slideBgImage) ? slideBgImage : (currentSettings.customBgImage || '');
+        if (activeBg) {
+          bgImageLayer.style.backgroundImage = 'url("' + activeBg.replace(/"/g, '\\"') + '")';
+          bgImageLayer.classList.add('visible');
+          bgDimLayer.classList.add('visible');
+        } else {
+          bgImageLayer.classList.remove('visible');
+          bgImageLayer.style.backgroundImage = '';
+          bgDimLayer.classList.remove('visible');
+        }
+      }
+
+      // FHD / QHD / 4K 및 가로·세로 비율에 맞춰 선명하고 넘치지 않는 기본 글자 크기 자동 계산
+      function calcOptimalBaseSize(lines, mode) {
+        const count = Math.max(1, lines.length);
+        const maxChars = lines.reduce((m, s) => Math.max(m, s.trim().length), 0);
+        let px = mode === 'scripture' ? 60 : mode === 'responsive' ? 54 : 70;
+
+        if (count >= 7) px -= 20;
+        else if (count >= 6) px -= 15;
+        else if (count >= 5) px -= 10;
+        else if (count <= 2 && mode === 'text') px += 8;
+
+        if (maxChars >= 36) px -= 14;
+        else if (maxChars >= 28) px -= 9;
+        else if (maxChars >= 22) px -= 4;
+
+        const widthScale = window.innerWidth / 1600;
+        const heightScale = window.innerHeight / 900;
+        const viewportRatio = Math.max(0.65, Math.min(2.4, Math.min(widthScale, heightScale)));
+        return Math.round(Math.max(30, Math.min(180, px * viewportRatio)));
+      }
+
+      function buildSlideDOM(data) {
+        const displayType = data.displayType || 'text';
+        const rawText = (data.lyrics || '').trim();
+        slideContent.innerHTML = '';
+
+        // 1. 설교 제목 / 안내 타이틀 카드
+        if (displayType === 'title') {
+          const wrap = document.createElement('div');
+          wrap.className = 'title-card-wrap';
+
+          if (data.subtitle) {
+            const sub = document.createElement('div');
+            sub.className = 'title-card-sub';
+            sub.textContent = data.subtitle;
+            wrap.appendChild(sub);
+          }
+
+          const main = document.createElement('div');
+          main.className = 'title-card-main';
+          main.textContent = rawText || data.songTitle || '';
+          wrap.appendChild(main);
+
+          if (data.footnote || data.reference) {
+            const divLine = document.createElement('div');
+            divLine.className = 'title-card-divider';
+            wrap.appendChild(divLine);
+
+            const foot = document.createElement('div');
+            foot.className = 'title-card-foot';
+            foot.textContent = data.footnote || data.reference;
+            wrap.appendChild(foot);
+          }
+
+          slideContent.appendChild(wrap);
+          return;
+        }
+
+        // 2. 성경봉독
+        if (displayType === 'scripture') {
+          const refText = data.reference || data.songTitle || '';
+          if (refText) {
+            const refPill = document.createElement('div');
+            refPill.className = 'scripture-ref-pill';
+            refPill.textContent = refText;
+            slideContent.appendChild(refPill);
+          }
+
+          const lines = rawText ? rawText.split('\n').filter((l) => l.trim() !== '') : ['말씀 본문이 비어 있습니다.'];
+          const bodyBox = document.createElement('div');
+          bodyBox.className = 'scripture-body';
+          bodyBox.style.setProperty('--base-lyric-size', calcOptimalBaseSize(lines, 'scripture') + 'px');
+
+          lines.forEach((line) => {
+            const p = document.createElement('div');
+            const trimmed = line.trim();
+            const m = trimmed.match(/^(\d+(?:-\d+)?[절.]?)\s+(.*)$/);
+            if (m) {
+              const numSpan = document.createElement('span');
+              numSpan.className = 'scripture-verse-num';
+              numSpan.textContent = m[1];
+              p.appendChild(numSpan);
+              p.appendChild(document.createTextNode(m[2]));
+            } else {
+              p.textContent = trimmed;
+            }
+            bodyBox.appendChild(p);
+          });
+
+          slideContent.appendChild(bodyBox);
+          return;
+        }
+
+        // 3. 교독문
+        if (displayType === 'responsive') {
+          const lines = rawText ? rawText.split('\n').filter((l) => l.trim() !== '') : [];
+          const bodyBox = document.createElement('div');
+          bodyBox.className = 'responsive-body';
+          bodyBox.style.setProperty('--base-lyric-size', calcOptimalBaseSize(lines, 'responsive') + 'px');
+
+          lines.forEach((line) => {
+            const row = document.createElement('div');
+            const trimmed = line.trim();
+            let roleClass = 'role-congregation';
+            let roleLabel = '';
+            let rest = trimmed;
+
+            const match = trimmed.match(/^(인도자|인도|사회자|목사|회중|성도|다같이|함께)\s*[:：]\s*(.*)$/);
+            if (match) {
+              roleLabel = match[1];
+              rest = match[2];
+              if (/인도|사회|목사/.test(roleLabel)) roleClass = 'role-leader';
+              else if (/다같이|함께/.test(roleLabel)) roleClass = 'role-all';
+              else roleClass = 'role-congregation';
+            }
+
+            row.className = 'resp-line ' + roleClass;
+            if (roleLabel) {
+              const tag = document.createElement('span');
+              tag.className = 'resp-role-tag';
+              tag.textContent = '[' + roleLabel + ']';
+              row.appendChild(tag);
+            }
+            row.appendChild(document.createTextNode(rest));
+            bodyBox.appendChild(row);
+          });
+
+          slideContent.appendChild(bodyBox);
+          return;
+        }
+
+        // 4. 기본 절단위 찬양 / 일반 자막
+        const displayRaw = (!rawText && data.slideIndex === -1) ? '예배를 준비하고 있습니다' : rawText;
+        const lines = displayRaw ? displayRaw.split('\n') : [''];
+        const container = document.createElement('div');
+        container.className = 'lyric-lines';
+        container.style.setProperty('--base-lyric-size', calcOptimalBaseSize(lines, 'text') + 'px');
+
+        lines.forEach((line) => {
+          const row = document.createElement('div');
+          row.className = 'lyric-row';
+          const trimmed = line.trim();
+          const m = trimmed.match(/^(\d+\.\s*)(.*)$/);
+          if (m) {
+            const prefix = document.createElement('span');
+            prefix.className = 'verse-prefix';
+            prefix.textContent = m[1];
+            const txt = document.createElement('span');
+            txt.textContent = m[2];
+            row.appendChild(prefix);
+            row.appendChild(txt);
+          } else {
+            row.textContent = trimmed || '\u00A0';
+          }
+          container.appendChild(row);
+        });
+
+        slideContent.appendChild(container);
+      }
+
+      function renderSlide(data, forceRebuild = false) {
+        if (!data) return;
+        lastRenderedData = data;
+        if (data.settings) {
+          applySettings(data.settings);
+        }
+
+        body.classList.toggle('is-blank', Boolean(data.isBlank));
+        body.classList.toggle('is-text-hidden', Boolean(data.isTextHidden));
+
+        // 상단 헤더 갱신
+        headerSongTitle.textContent = data.songTitle || '';
+        if (data.sectionName) {
+          headerSectionBadge.textContent = data.sectionName;
+          headerSectionBadge.style.display = '';
+        } else {
+          headerSectionBadge.style.display = 'none';
+        }
+
+        if (data.category && data.showCategoryTag) {
+          headerCategoryTag.textContent = data.category;
+          headerCategoryTag.style.display = '';
+        } else {
+          headerCategoryTag.style.display = 'none';
+        }
+
+        // 이미지 / 악보 슬라이드 모드
+        const isImageSlide = data.displayType === 'image' && Boolean(data.slideImage);
+        body.classList.toggle('is-image-slide', isImageSlide);
+        if (isImageSlide) {
+          let effectiveStyle = currentSettings.sheetStyle || 'dark';
+          if (data.imageTheme === 'dark-sheet') effectiveStyle = 'dark';
+          else if (data.imageTheme === 'warm-sheet') effectiveStyle = 'warm';
+          else if (data.imageTheme === 'original') effectiveStyle = 'bright';
+
+          const usesLiveBg = effectiveStyle === 'dark' || effectiveStyle === 'warm';
+          body.classList.toggle('image-opaque-bg', !usesLiveBg);
+
+          imageStage.classList.add('active');
+          imageStage.classList.toggle('sheet-mode-dark', effectiveStyle === 'dark');
+          imageStage.classList.toggle('sheet-mode-warm', effectiveStyle === 'warm');
+          imageStage.classList.toggle('no-header-pad', currentSettings.showHeader === false);
+          slideImageEl.classList.toggle('dark-sheet-img', effectiveStyle === 'dark');
+
+          if (slideImageEl.src !== data.slideImage) {
+            slideImageEl.src = data.slideImage;
+          }
+          if (usesLiveBg) {
+            applyBackground(data.bgImage || '', Boolean(data.useSlideBg));
+          } else {
+            applyBackground('', false);
+          }
+          return;
+        }
+
+        body.classList.remove('image-opaque-bg');
+        imageStage.classList.remove('active', 'sheet-mode-dark', 'sheet-mode-warm');
+        slideImageEl.classList.remove('dark-sheet-img');
+        applyBackground(data.bgImage || '', Boolean(data.useSlideBg));
+
+        const nextKey = [
+          data.displayType || 'text',
+          data.lyrics || '',
+          data.subtitle || '',
+          data.reference || '',
+          data.footnote || ''
+        ].join('::');
+
+        if (!forceRebuild && nextKey === currentRenderKey) return;
+        currentRenderKey = nextKey;
+
+        clearTimeout(fadeTimer);
+        if (!forceRebuild && currentSettings.fadeEnabled !== false) {
+          slideContent.classList.add('is-fading');
+          fadeTimer = setTimeout(() => {
+            buildSlideDOM(data);
+            slideContent.classList.remove('is-fading');
+          }, 110);
+        } else {
+          slideContent.classList.remove('is-fading');
+          buildSlideDOM(data);
+        }
+      }
+
+      const receiver = new window.ChurchSync.ScreenReceiver((msg) => {
+        if (msg.type === 'RENDER_SLIDE') {
+          renderSlide(msg);
+        } else if (msg.type === 'UPDATE_SETTINGS') {
+          applySettings(msg.settings);
+          if (lastRenderedData) {
+            renderSlide(Object.assign({}, lastRenderedData, { settings: currentSettings }), false);
+          } else {
+            applyBackground('', false);
+          }
+        } else if (msg.type === 'SET_BLANK') {
+          body.classList.toggle('is-blank', Boolean(msg.isBlank));
+        } else if (msg.type === 'SET_TEXT_HIDDEN') {
+          body.classList.toggle('is-text-hidden', Boolean(msg.isTextHidden));
+        } else if (msg.type === 'CLOSE_SCREEN') {
+          window.close();
+        }
+      });
+
+      // 스크린 창에 포커스가 있어도 주요 단축키 작동
+      window.addEventListener('keydown', (e) => {
+        if (e.code === 'ArrowRight' || e.code === 'PageDown' || e.code === 'Space') {
+          e.preventDefault();
+          receiver.reply({ type: 'SCREEN_NAV', action: 'next' });
+        } else if (e.code === 'ArrowLeft' || e.code === 'PageUp') {
+          e.preventDefault();
+          receiver.reply({ type: 'SCREEN_NAV', action: 'prev' });
+        } else if (e.code === 'KeyB') {
+          e.preventDefault();
+          receiver.reply({ type: 'SCREEN_NAV', action: 'toggleBlank' });
+        } else if (e.code === 'KeyH') {
+          e.preventDefault();
+          receiver.reply({ type: 'SCREEN_NAV', action: 'toggleHideText' });
+        }
+      });
+
+      // 창 크기/모니터 DPI 변경 시 지연 없이 즉시 글자 크기 재계산
+      window.addEventListener('resize', () => {
+        if (lastRenderedData) {
+          renderSlide(lastRenderedData, true);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

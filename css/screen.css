@@ -1,0 +1,593 @@
+:root {
+  color-scheme: dark;
+  --screen-bg: #000000;
+  --screen-fg: #ffffff;
+  --screen-accent: #fbbf24;
+  --screen-sky: #93c5fd;
+  --font-serif: 'Gowun Batang', 'KoPubBatang', 'Nanum Myeongjo', 'Batang', '바탕', 'AppleMyungjo', Georgia, serif;
+  --font-sans: 'Pretendard', 'Malgun Gothic', '맑은 고딕', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+  --active-font: var(--font-sans);
+  --font-scale: 1;
+  --bg-dim: 0.52;
+  --sheet-brightness: 1;
+  --fade-duration: 180ms;
+  /* 방송 자막 선명 외곽선 (paint-order: stroke fill 로 순백 글자 뒤에만 깔끔하게 윤곽선 배치) */
+  --text-outline-width: 0.085em;
+  --text-outline-color: rgba(0, 0, 0, 0.96);
+  --text-shadow-sharp: 0 0.055em 0.14em rgba(0, 0, 0, 0.86);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+}
+
+html,
+body {
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background-color: var(--screen-bg);
+  color: var(--screen-fg);
+  font-family: var(--active-font);
+  font-size-adjust: from-font;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: geometricPrecision;
+}
+
+body.cursor-hidden {
+  cursor: none;
+}
+
+/* 외곽선 프리셋 (보통 / 굵게 / 없음) */
+body.outline-normal {
+  --text-outline-width: 0.085em;
+  --text-outline-color: rgba(0, 0, 0, 0.96);
+  --text-shadow-sharp: 0 0.055em 0.14em rgba(0, 0, 0, 0.86);
+}
+
+body.outline-bold {
+  --text-outline-width: 0.145em;
+  --text-outline-color: rgba(0, 0, 0, 0.98);
+  --text-shadow-sharp: 0 0.07em 0.18em rgba(0, 0, 0, 0.94);
+}
+
+body.outline-none {
+  --text-outline-width: 0px;
+  --text-outline-color: transparent;
+  --text-shadow-sharp: 0 2px 10px rgba(0, 0, 0, 0.72);
+}
+
+/* 배경 레이어 (가독성 대비를 위해 중앙 명도를 절제) */
+.bg-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background: #000000;
+  transition: background 0.4s ease;
+}
+
+body.theme-black .bg-layer {
+  background: #000000;
+}
+
+body.theme-navy .bg-layer {
+  background: radial-gradient(circle at 50% 35%, #111d45 0%, #070c1c 62%, #020512 100%);
+}
+
+body.theme-warm .bg-layer {
+  background: radial-gradient(circle at 50% 35%, #241811 0%, #100b08 65%, #050403 100%);
+}
+
+body.theme-forest .bg-layer {
+  background: radial-gradient(circle at 50% 35%, #0a2421 0%, #051311 65%, #010807 100%);
+}
+
+.bg-image-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+
+.bg-image-layer.visible {
+  opacity: 1;
+}
+
+.bg-dim-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  background: rgba(0, 0, 0, var(--bg-dim));
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  pointer-events: none;
+}
+
+.bg-dim-layer.visible {
+  opacity: 1;
+}
+
+/* 메인 콘텐츠 스테이지 */
+.stage-root {
+  position: relative;
+  z-index: 10;
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  transition: opacity var(--fade-duration) ease;
+}
+
+body.no-fade .stage-root,
+body.no-fade .slide-content,
+body.no-fade .image-stage {
+  transition: none !important;
+}
+
+/* 상단 곡 제목 / 절 배지 */
+.screen-header {
+  padding: 24px 52px 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  min-block-size: 68px;
+  transition: opacity var(--fade-duration) ease;
+}
+
+.screen-header.hidden {
+  opacity: 0;
+  visibility: hidden;
+  min-block-size: 20px;
+  padding-top: 10px;
+  padding-bottom: 0;
+}
+
+.header-title-group {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.header-song-title {
+  font-size: clamp(1.25rem, 1.1rem + 0.9vw, 2.15rem);
+  font-weight: 700;
+  color: var(--screen-sky);
+  -webkit-text-stroke: 0.06em rgba(0, 0, 0, 0.9);
+  paint-order: stroke fill;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.88);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.header-section-badge {
+  font-family: var(--font-sans);
+  font-size: clamp(0.9rem, 0.75rem + 0.55vw, 1.35rem);
+  font-weight: 700;
+  color: #e0f2fe;
+  background: rgba(14, 165, 233, 0.28);
+  border: 1px solid rgba(125, 211, 252, 0.52);
+  padding: 4px 14px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.header-category-tag {
+  font-family: var(--font-sans);
+  font-size: clamp(0.85rem, 0.7rem + 0.45vw, 1.15rem);
+  font-weight: 700;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.22);
+  border: 1px solid rgba(251, 191, 36, 0.5);
+  padding: 3px 12px;
+  border-radius: 8px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* 텍스트 자막 중앙 무대 */
+.text-stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 6vw 36px;
+  text-align: center;
+  overflow: hidden;
+}
+
+.slide-content {
+  width: 100%;
+  max-width: min(92vw, 2400px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  opacity: 1;
+  transition: opacity var(--fade-duration) ease;
+}
+
+.slide-content.is-fading {
+  opacity: 0;
+}
+
+/* 일반 찬양 / 절단위 자막 라인 (고선명 방송 윤곽선) */
+.lyric-lines {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.22em;
+  font-size: calc(var(--base-lyric-size, 68px) * var(--font-scale));
+  font-weight: 800;
+  line-height: 1.46;
+  letter-spacing: -0.01em;
+  color: #ffffff;
+  -webkit-text-stroke: var(--text-outline-width) var(--text-outline-color);
+  paint-order: stroke fill;
+  text-shadow: var(--text-shadow-sharp);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+body.font-serif .lyric-lines {
+  font-weight: 700;
+  letter-spacing: 0em;
+}
+
+.lyric-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.3em;
+  max-width: 100%;
+}
+
+.verse-prefix {
+  font-family: var(--font-sans);
+  font-size: 0.78em;
+  font-weight: 900;
+  color: var(--screen-accent);
+  -webkit-text-stroke: var(--text-outline-width) var(--text-outline-color);
+  paint-order: stroke fill;
+  text-shadow: var(--text-shadow-sharp);
+  flex-shrink: 0;
+}
+
+/* 성경봉독 전용 레이아웃 */
+.scripture-ref-pill {
+  font-family: var(--font-sans);
+  font-size: calc(clamp(1.5rem, 1rem + 1.4vw, 2.5rem) * var(--font-scale));
+  font-weight: 800;
+  color: #fde68a;
+  background: rgba(15, 23, 42, 0.8);
+  border: 1.5px solid rgba(251, 191, 36, 0.6);
+  padding: 8px 28px;
+  border-radius: 999px;
+  margin-bottom: 12px;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+}
+
+.scripture-body {
+  width: 100%;
+  max-width: min(88vw, 2100px);
+  font-size: calc(var(--base-lyric-size, 58px) * var(--font-scale));
+  font-weight: 700;
+  line-height: 1.58;
+  letter-spacing: -0.01em;
+  color: #ffffff;
+  text-align: center;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  -webkit-text-stroke: var(--text-outline-width) var(--text-outline-color);
+  paint-order: stroke fill;
+  text-shadow: var(--text-shadow-sharp);
+  display: flex;
+  flex-direction: column;
+  gap: 0.34em;
+}
+
+.scripture-verse-num {
+  color: var(--screen-accent);
+  font-family: var(--font-sans);
+  font-weight: 900;
+  font-size: 0.82em;
+  margin-right: 0.26em;
+}
+
+/* 교독문 전용 레이아웃 */
+.responsive-body {
+  width: 100%;
+  max-width: min(88vw, 2100px);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+  font-size: calc(var(--base-lyric-size, 54px) * var(--font-scale));
+  font-weight: 700;
+  line-height: 1.52;
+  letter-spacing: -0.01em;
+  text-align: left;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  -webkit-text-stroke: calc(var(--text-outline-width) * 0.8) var(--text-outline-color);
+  paint-order: stroke fill;
+  text-shadow: var(--text-shadow-sharp);
+}
+
+.resp-line {
+  padding: 0.34em 0.6em;
+  border-radius: 16px;
+  background: rgba(10, 16, 30, 0.62);
+  border-left: 6px solid #64748b;
+}
+
+.resp-line.role-leader {
+  border-left-color: #38bdf8;
+  color: #bae6fd;
+}
+
+.resp-line.role-congregation {
+  border-left-color: #ffffff;
+  color: #ffffff;
+}
+
+.resp-line.role-all {
+  border-left-color: #fbbf24;
+  color: #fef08a;
+}
+
+.resp-role-tag {
+  font-family: var(--font-sans);
+  font-weight: 900;
+  font-size: 0.72em;
+  margin-right: 0.45em;
+  opacity: 0.96;
+}
+
+/* 설교 제목 / 예배 안내 카드 레이아웃 */
+.title-card-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  max-width: min(88vw, 2000px);
+}
+
+.title-card-sub {
+  font-family: var(--font-sans);
+  font-size: calc(clamp(1.35rem, 0.9rem + 1.2vw, 2.3rem) * var(--font-scale));
+  font-weight: 700;
+  color: #93c5fd;
+  letter-spacing: 0.03em;
+  -webkit-text-stroke: calc(var(--text-outline-width) * 0.8) var(--text-outline-color);
+  paint-order: stroke fill;
+  text-shadow: var(--text-shadow-sharp);
+}
+
+.title-card-main {
+  font-size: calc(clamp(3.2rem, 1.8rem + 3.6vw, 6.4rem) * var(--font-scale));
+  font-weight: 900;
+  line-height: 1.28;
+  letter-spacing: -0.015em;
+  color: #ffffff;
+  word-break: keep-all;
+  text-wrap: balance;
+  -webkit-text-stroke: var(--text-outline-width) var(--text-outline-color);
+  paint-order: stroke fill;
+  text-shadow: var(--text-shadow-sharp);
+}
+
+.title-card-divider {
+  width: 130px;
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, #fbbf24, transparent);
+}
+
+.title-card-foot {
+  font-family: var(--font-sans);
+  font-size: calc(clamp(1.35rem, 0.9rem + 1.2vw, 2.3rem) * var(--font-scale));
+  font-weight: 600;
+  color: #fde68a;
+  line-height: 1.5;
+  -webkit-text-stroke: calc(var(--text-outline-width) * 0.8) var(--text-outline-color);
+  paint-order: stroke fill;
+  text-shadow: var(--text-shadow-sharp);
+}
+
+/* 이미지 / 악보 / PPT 슬라이드 그림 전체화면 무대 */
+.image-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  background: #000000;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5vh 2vw;
+  transition: opacity var(--fade-duration) ease;
+}
+
+.image-stage.active {
+  display: flex;
+}
+
+/* 배경 합성(어두운 악보): 흰 바탕을 투명하게 빼고 음표·가사만 순백 고대비로 합성 */
+.image-stage.sheet-mode-dark {
+  background: transparent;
+  mix-blend-mode: screen;
+  padding: 78px 2.2vw 2.2vh;
+}
+
+.image-stage.sheet-mode-dark.no-header-pad {
+  padding: 1.8vh 2.2vw;
+}
+
+/* 따뜻한 미색(종이톤) 모드: 눈부신 순백 대신 부드러운 아이보리 바탕 */
+.image-stage.sheet-mode-warm {
+  background: transparent;
+  padding: 78px 2.2vw 2.2vh;
+}
+
+.image-stage.sheet-mode-warm.no-header-pad {
+  padding: 1.8vh 2.2vw;
+}
+
+/* 텍스트 스테이지만 숨기고 상단 제목·절 배지는 배경 합성 악보 위에도 유지 */
+body.is-image-slide .text-stage {
+  visibility: hidden;
+  opacity: 0;
+}
+
+body.is-image-slide.image-opaque-bg .stage-root {
+  visibility: hidden;
+  opacity: 0;
+}
+
+body.is-image-slide.image-opaque-bg .image-stage {
+  padding: 0;
+}
+
+body.is-image-slide.image-opaque-bg .image-stage img {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.image-stage img {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  object-position: center;
+  border-radius: 0;
+  box-shadow: none;
+  transition: filter 0.2s ease;
+  image-rendering: auto;
+}
+
+.image-stage.sheet-mode-dark img,
+.image-stage img.dark-sheet-img {
+  background: transparent !important;
+  border-radius: 0;
+  box-shadow: none;
+  filter: grayscale(1) brightness(1.06) invert(1) contrast(1.42) brightness(var(--sheet-brightness, 1));
+}
+
+.image-stage.sheet-mode-warm img {
+  filter: sepia(0.24) brightness(calc(0.84 * var(--sheet-brightness, 1))) contrast(1.12) drop-shadow(0 10px 28px rgba(0, 0, 0, 0.72));
+  box-shadow: none;
+}
+
+/* 암전 (완전 검은 화면) 오버레이 */
+.blank-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: #000000;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+
+body.is-blank .blank-overlay {
+  opacity: 1;
+}
+
+/* 자막만 숨기기 (배경은 유지, 글자와 상단 헤더만 숨김) */
+body.is-text-hidden .stage-root,
+body.is-text-hidden .image-stage {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
+/* 하단 자동 숨김 안내 바 */
+.screen-footer-hint {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  padding: 12px 28px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.82);
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.78), transparent);
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  pointer-events: none;
+}
+
+body.show-hint .screen-footer-hint {
+  opacity: 1;
+}
+
+.footer-hint-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.fullscreen-prompt-btn {
+  pointer-events: auto;
+  background: rgba(37, 99, 235, 0.88);
+  color: #ffffff;
+  border: 1px solid #93c5fd;
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.fullscreen-prompt-btn:hover {
+  background: #2563eb;
+}
+
+.close-screen-hint-btn {
+  pointer-events: auto;
+  background: rgba(225, 29, 72, 0.88);
+  color: #ffffff;
+  border: 1px solid #fda4af;
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.close-screen-hint-btn:hover {
+  background: #e11d48;
+}
+
+/* 폰트 모드 */
+body.font-serif {
+  --active-font: var(--font-serif);
+}
+
+body.font-sans {
+  --active-font: var(--font-sans);
+}

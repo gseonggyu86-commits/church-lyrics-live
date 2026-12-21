@@ -1,0 +1,14 @@
+# 대용량 정적 악보 파일(141MB)은 최초 1회 설치로 교회 PC에 고정 복사되므로 GitHub 패치에서 제외
+sheets/
+
+# 개발 노트북 전용 마커 & 로컬 임시/백업/토큰 파일
+.dev-source
+.update-token
+update-notice.json
+_update_backup/
+_update_tmp/
+*.lnk
+*.log
+*.bak
+Thumbs.db
+desktop.ini
