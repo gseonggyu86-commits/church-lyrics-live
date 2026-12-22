@@ -1866,6 +1866,8 @@
   }
 
   function renderDeck() {
+    clearTimeout(deckRefreshDebounceTimer);
+    deckRefreshDebounceTimer = null;
     deckRenderSeq += 1;
     resetDeckCanvasObserver();
     const item = state.queue[state.viewingItemIndex];
@@ -5686,18 +5688,36 @@
     document.querySelectorAll('#outlineChipRow .chip-btn').forEach((btn) => {
       btn.addEventListener('click', () => applySettingsChange({ textOutline: btn.dataset.outline }, true));
     });
-    document.getElementById('fontScaleSlider').addEventListener('input', (e) => {
-      applySettingsChange({ fontScale: parseFloat(e.target.value) }, false);
+    const fontScaleSliderEl = document.getElementById('fontScaleSlider');
+    fontScaleSliderEl.addEventListener('input', (e) => {
+      const next = Math.max(0.7, Math.min(1.5, Math.round((parseFloat(e.target.value) || 1.0) * 100) / 100));
+      applySettingsChange({ fontScale: next }, false);
       clearTimeout(deckRefreshDebounceTimer);
-      deckRefreshDebounceTimer = setTimeout(() => { renderDeck(); }, 140);
+      deckRefreshDebounceTimer = setTimeout(() => { renderDeck(); }, 90);
+    });
+    fontScaleSliderEl.addEventListener('change', (e) => {
+      const next = Math.max(0.7, Math.min(1.5, Math.round((parseFloat(e.target.value) || 1.0) * 100) / 100));
+      clearTimeout(deckRefreshDebounceTimer);
+      deckRefreshDebounceTimer = null;
+      if (state.screenSettings.fontScale !== next) {
+        applySettingsChange({ fontScale: next }, true);
+      } else {
+        renderDeck();
+      }
     });
     document.getElementById('btnFontSmaller').addEventListener('click', () => {
-      const next = Math.max(0.7, Math.round((state.screenSettings.fontScale - 0.05) * 100) / 100);
-      applySettingsChange({ fontScale: next }, true);
+      const cur = Number(state.screenSettings.fontScale) || 1.0;
+      const next = Math.max(0.7, Math.round((cur - 0.05) * 100) / 100);
+      applySettingsChange({ fontScale: next }, false);
+      clearTimeout(deckRefreshDebounceTimer);
+      deckRefreshDebounceTimer = setTimeout(() => { renderDeck(); }, 80);
     });
     document.getElementById('btnFontLarger').addEventListener('click', () => {
-      const next = Math.min(1.5, Math.round((state.screenSettings.fontScale + 0.05) * 100) / 100);
-      applySettingsChange({ fontScale: next }, true);
+      const cur = Number(state.screenSettings.fontScale) || 1.0;
+      const next = Math.min(1.5, Math.round((cur + 0.05) * 100) / 100);
+      applySettingsChange({ fontScale: next }, false);
+      clearTimeout(deckRefreshDebounceTimer);
+      deckRefreshDebounceTimer = setTimeout(() => { renderDeck(); }, 80);
     });
     document.getElementById('chkShowHeader').addEventListener('change', (e) => {
       applySettingsChange({ showHeader: e.target.checked }, true);

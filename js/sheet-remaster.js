@@ -28,10 +28,12 @@
   const imgCache = new Map();
   const analysisCache = new Map();
   const renderedCache = new Map();
+  const staffLayerCache = new Map();
   const inFlightRenders = new Map();
   const MAX_IMG_CACHE = 40;
   const MAX_ANALYSIS_CACHE = 36;
   const MAX_RENDER_CACHE = 24;
+  const MAX_STAFF_CACHE = 12;
   let cacheEpoch = 0;
 
   let offCanvas = null;
@@ -49,9 +51,12 @@
   const queuedReleaseCanvases = new Set();
   let releaseFlushTimer = null;
 
-  function isCanvasInRenderedCache(c) {
+  function isCanvasInActiveCache(c) {
     for (const val of renderedCache.values()) {
       if (val === c) return true;
+    }
+    for (const entry of staffLayerCache.values()) {
+      if (entry && entry.canvas === c) return true;
     }
     return false;
   }
@@ -61,7 +66,7 @@
     const list = Array.from(queuedReleaseCanvases);
     queuedReleaseCanvases.clear();
     list.forEach((c) => {
-      if (!isCanvasInRenderedCache(c)) {
+      if (!isCanvasInActiveCache(c)) {
         releaseCanvas(c);
       }
     });
@@ -1010,9 +1015,11 @@
     ctx.restore();
   }
 
-  function drawGoldenVerseNum(ctx, numStr, cx, baselineY, isNight, scaleY) {
+  function drawGoldenVerseNum(ctx, numStr, cx, baselineY, isNight, scaleY, lyricMul = 1.0) {
     const sy = Math.max(0.55, Number(scaleY) || 1.0);
-    const numPx = Math.round(92 * sy);
+    const mul = Math.max(0.7, Math.min(1.4, Number(lyricMul) || 1.0));
+    const numPx = Math.round(92 * sy * mul);
+    const effSy = sy * (0.88 + 0.12 * mul);
     ctx.save();
     ctx.translate(cx, baselineY);
     ctx.scale(0.84, 1.04);
@@ -1023,15 +1030,15 @@
     ctx.miterLimit = 2;
 
     ctx.shadowColor = isNight ? 'rgba(0, 0, 0, 0.88)' : 'rgba(64, 30, 6, 0.40)';
-    ctx.shadowBlur = Math.max(2, 4.5 * sy);
-    ctx.shadowOffsetX = 1.2 * sy;
-    ctx.shadowOffsetY = 2.5 * sy;
+    ctx.shadowBlur = Math.max(2, 4.5 * effSy);
+    ctx.shadowOffsetX = 1.2 * effSy;
+    ctx.shadowOffsetY = 2.5 * effSy;
     ctx.strokeStyle = isNight ? '#1c0f04' : '#4a2106';
-    ctx.lineWidth = Math.max(4, 9.0 * sy);
+    ctx.lineWidth = Math.max(3.5, 9.0 * effSy);
     ctx.strokeText(numStr, 0, 0);
 
     ctx.shadowColor = 'transparent';
-    const grad = ctx.createLinearGradient(0, -86 * sy, 0, 6 * sy);
+    const grad = ctx.createLinearGradient(0, -86 * sy * mul, 0, 6 * sy * mul);
     grad.addColorStop(0.0, '#fff7c2');
     grad.addColorStop(0.42, '#fbbf24');
     grad.addColorStop(0.82, '#d97706');
@@ -1096,7 +1103,12 @@
   function makeCacheKey(opts) {
     const { cw, ch } = resolveCanvasDims(opts);
     const safeFontScale = Math.max(0.7, Math.min(1.5, Number(opts.fontScale) || 1.0));
-    const sheetLyricMul = Math.round((1 + (safeFontScale - 1) * 0.38) * 100) / 100;
+    // 70% -> 0.73, 100% -> 1.00, 125% -> 1.18, 150% -> 1.36 (전 구간 체감 확실 · 오선 겹침 방지)
+    const sheetLyricMul = Math.round((
+      safeFontScale < 1
+        ? (1 + (safeFontScale - 1) * 0.90)
+        : (1 + (safeFontScale - 1) * 0.72)
+    ) * 100) / 100;
     const outlineMode = ['normal', 'bold', 'none'].includes(opts.textOutline) ? opts.textOutline : 'normal';
     return {
       cw,
@@ -1176,8 +1188,10 @@
       loadImage(slideImage),
       ensureDisplayFontsReady(fontFamily)
     ]);
+    if (myEpoch !== cacheEpoch) return null;
 
     const info = analyzeSheetImage(img, slideImage);
+    if (myEpoch !== cacheEpoch) return null;
     const outCanvas = document.createElement('canvas');
     outCanvas.width = cw;
     outCanvas.height = ch;
@@ -1222,110 +1236,290 @@
           ? [ch * (showHeaderSpace ? 0.218 : 0.192), ch * (showHeaderSpace ? 0.538 : 0.522)]
           : [ch * (showHeaderSpace ? 0.232 : 0.200), ch * (showHeaderSpace ? 0.562 : 0.535)]));
 
-    // 1차 사전 계획: 같은 슬라이드 내 1단과 2단의 음표 크기(glyphScale)를 100% 통일!
-    const plans = systems.map((sys, si) => {
-      const rawLine = rawLines[si] || '';
-      const baseStripped = rawLine.replace(/^\d{1,2}\s*[.)]\s*/, '');
-      const boxes = sys.boxes || [];
+    // 1) 오선지·음표 전용 레이어 캐시 (글씨체·글자 크기·외곽선만 바꿀 때 4K 픽셀 워핑 재계산 0ms!)
+    const staffKey = [
+      `${cw}x${ch}`,
+      slideImage || '',
+      lyrics || '',
+      isNight ? 'N' : 'B',
+      layout || 'stagger',
+      showHeaderSpace !== false ? 'H' : 'NH'
+    ].join('|');
 
-      const matchLineCandidate = (candidateLine) => {
-        const cChars = candidateLine.replace(/[\s\(\)\.\,\!\?\-·~]/g, '').split('');
-        const cHasVersePrefix = (
-          si === 0 &&
-          info.canPixelEdit &&
-          cChars.length > 0 &&
-          boxes.length === cChars.length + 1 &&
-          (boxes[0][1] - boxes[0][0]) <= 56
-        );
-        const cExact = (
-          info.canPixelEdit &&
-          cChars.length > 0 &&
-          (boxes.length === cChars.length || cHasVersePrefix)
-        );
-        return { strippedLine: candidateLine, chars: cChars, hasVersePrefix: cHasVersePrefix, exactVectorMatch: cExact };
-      };
+    let staffEntry = staffLayerCache.get(staffKey);
+    if (staffEntry && staffEntry.canvas && staffEntry.canvas.width === cw && staffEntry.canvas.height === ch) {
+      staffLayerCache.delete(staffKey);
+      staffLayerCache.set(staffKey, staffEntry);
+    } else {
+      staffEntry = null;
+    }
 
-      // 1순위: 원문 그대로 매칭, 2순위: "(거닐 때)"·"(보았네)" 같은 괄호 반주/에코 표기를 제거해 악보 실제 음절 수와 1:1 정렬!
-      let matched = matchLineCandidate(baseStripped);
-      if (!matched.exactVectorMatch && /\([^)]*\)/.test(baseStripped)) {
-        const withoutParen = baseStripped.replace(/\([^)]*\)/g, '').replace(/\s{2,}/g, ' ').trim();
-        const parenMatch = matchLineCandidate(withoutParen);
-        if (parenMatch.exactVectorMatch) {
-          matched = parenMatch;
+    let preparedPlans = null;
+    if (staffEntry) {
+      ctx.drawImage(staffEntry.canvas, 0, 0);
+      preparedPlans = staffEntry.preparedPlans;
+    } else {
+      // 1차 사전 계획: 같은 슬라이드 내 1단과 2단의 음표 크기(glyphScale)를 100% 통일!
+      const plans = systems.map((sys, si) => {
+        const rawLine = rawLines[si] || '';
+        const baseStripped = rawLine.replace(/^\d{1,2}\s*[.)]\s*/, '');
+        const boxes = sys.boxes || [];
+
+        const matchLineCandidate = (candidateLine) => {
+          const cChars = candidateLine.replace(/[\s\(\)\.\,\!\?\-·~]/g, '').split('');
+          const cHasVersePrefix = (
+            si === 0 &&
+            info.canPixelEdit &&
+            cChars.length > 0 &&
+            boxes.length === cChars.length + 1 &&
+            (boxes[0][1] - boxes[0][0]) <= 56
+          );
+          const cExact = (
+            info.canPixelEdit &&
+            cChars.length > 0 &&
+            (boxes.length === cChars.length || cHasVersePrefix)
+          );
+          return { strippedLine: candidateLine, chars: cChars, hasVersePrefix: cHasVersePrefix, exactVectorMatch: cExact };
+        };
+
+        // 1순위: 원문 그대로 매칭, 2순위: "(거닐 때)"·"(보았네)" 같은 괄호 반주/에코 표기를 제거해 악보 실제 음절 수와 1:1 정렬!
+        let matched = matchLineCandidate(baseStripped);
+        if (!matched.exactVectorMatch && /\([^)]*\)/.test(baseStripped)) {
+          const withoutParen = baseStripped.replace(/\([^)]*\)/g, '').replace(/\s{2,}/g, ' ').trim();
+          const parenMatch = matchLineCandidate(withoutParen);
+          if (parenMatch.exactVectorMatch) {
+            matched = parenMatch;
+          }
         }
-      }
 
-      const strippedLine = matched.strippedLine;
-      const chars = matched.chars;
-      const hasVersePrefix = matched.hasVersePrefix;
-      const exactVectorMatch = matched.exactVectorMatch;
-      const charBoxes = hasVersePrefix ? boxes.slice(1) : boxes;
-      const nChars = chars.length || Math.max(8, boxes.length);
+        const strippedLine = matched.strippedLine;
+        const chars = matched.chars;
+        const hasVersePrefix = matched.hasVersePrefix;
+        const exactVectorMatch = matched.exactVectorMatch;
+        const charBoxes = hasVersePrefix ? boxes.slice(1) : boxes;
+        const nChars = chars.length || Math.max(8, boxes.length);
 
-      let cropX0 = Math.max(0, sys.meta.minX - 6);
-      let cropX1 = Math.min(info.W - 1, sys.meta.maxX + 6);
-      let trimmedRightBar = false;
+        let cropX0 = Math.max(0, sys.meta.minX - 6);
+        let cropX1 = Math.min(info.W - 1, sys.meta.maxX + 6);
+        let trimmedRightBar = false;
 
-      if (isStagger && exactVectorMatch && charBoxes.length > 0) {
-        const lastBoxEnd = charBoxes[charBoxes.length - 1][1];
-        const trailingEmpty = sys.meta.maxX - lastBoxEnd;
-        if (trailingEmpty > 155) {
-          cropX1 = Math.min(sys.meta.maxX, lastBoxEnd + 95);
-          trimmedRightBar = true;
+        if (isStagger && exactVectorMatch && charBoxes.length > 0) {
+          const lastBoxEnd = charBoxes[charBoxes.length - 1][1];
+          const trailingEmpty = sys.meta.maxX - lastBoxEnd;
+          if (trailingEmpty > 155) {
+            cropX1 = Math.min(sys.meta.maxX, lastBoxEnd + 95);
+            trimmedRightBar = true;
+          }
         }
-      }
-      const cropW = cropX1 - cropX0 + 1;
+        const cropW = cropX1 - cropX0 + 1;
 
-      // 목적지 세로 해상도에 비례한 큼직한 5선지 & 음표 높이 (4:3에서도 +33% 더 크고 1:1 선명!)
-      const origLineSpan = sys.meta.lines.length >= 2
-        ? (sys.meta.lines[sys.meta.lines.length - 1][2] - sys.meta.lines[0][2])
-        : 45;
-      const targetFiveLineH = (systems.length === 1 ? 122 : (isStagger ? 114 : 118)) * scaleY;
-      const staffScaleY = targetFiveLineH / Math.max(30, origLineSpan);
+        // 목적지 세로 해상도에 비례한 큼직한 5선지 & 음표 높이 (4:3에서도 +33% 더 크고 1:1 선명!)
+        const origLineSpan = sys.meta.lines.length >= 2
+          ? (sys.meta.lines[sys.meta.lines.length - 1][2] - sys.meta.lines[0][2])
+          : 45;
+        const targetFiveLineH = (systems.length === 1 ? 122 : (isStagger ? 114 : 118)) * scaleY;
+        const staffScaleY = targetFiveLineH / Math.max(30, origLineSpan);
 
-      let glyphInfo = null;
-      const desiredGlyphScale = Math.min(2.42 * scaleY, staffScaleY * 0.94);
-      let maxAllowedGlyphScale = desiredGlyphScale;
-      const maxDrawW = cw * (isCompact43 ? 0.942 : (isStagger ? 0.912 : 0.925));
-      const minEmptyScale = Math.max(0.13, 0.28 * scaleX);
+        let glyphInfo = null;
+        const desiredGlyphScale = Math.min(2.42 * scaleY, staffScaleY * 0.94);
+        let maxAllowedGlyphScale = desiredGlyphScale;
+        const maxDrawW = cw * (isCompact43 ? 0.942 : (isStagger ? 0.912 : 0.925));
+        const minEmptyScale = Math.max(0.13, 0.28 * scaleX);
 
-      if (info.canPixelEdit && info.gray) {
-        glyphInfo = analyzeHorizontalGlyphWeights(info, sys, cropX0, cropX1);
-        const availForGlyph = maxDrawW - glyphInfo.sumEmpty * minEmptyScale;
-        if (glyphInfo.sumGlyph > 10) {
-          maxAllowedGlyphScale = Math.max(0.75 * scaleY, Math.min(desiredGlyphScale, availForGlyph / glyphInfo.sumGlyph));
+        if (info.canPixelEdit && info.gray) {
+          glyphInfo = analyzeHorizontalGlyphWeights(info, sys, cropX0, cropX1);
+          const availForGlyph = maxDrawW - glyphInfo.sumEmpty * minEmptyScale;
+          if (glyphInfo.sumGlyph > 10) {
+            maxAllowedGlyphScale = Math.max(0.75 * scaleY, Math.min(desiredGlyphScale, availForGlyph / glyphInfo.sumGlyph));
+          } else {
+            maxAllowedGlyphScale = desiredGlyphScale;
+          }
+        }
+
+        return {
+          sys,
+          si,
+          strippedLine,
+          chars,
+          boxes,
+          hasVersePrefix,
+          exactVectorMatch,
+          charBoxes,
+          nChars,
+          cropX0,
+          cropX1,
+          cropW,
+          trimmedRightBar,
+          staffScaleY,
+          glyphInfo,
+          desiredGlyphScale,
+          maxAllowedGlyphScale,
+          maxDrawW,
+          minEmptyScale
+        };
+      });
+
+      // 같은 슬라이드의 1단·2단 음표 가로 배율을 동일하게 맞춰 악보 통일감 완성
+      const sharedGlyphScale = plans.reduce((acc, p) => Math.min(acc, p.maxAllowedGlyphScale), 2.42 * scaleY);
+
+      const staffCanvas = document.createElement('canvas');
+      staffCanvas.width = cw;
+      staffCanvas.height = ch;
+      const sCtx = staffCanvas.getContext('2d');
+      preparedPlans = [];
+
+      let abortedMidStaff = false;
+      plans.forEach((plan) => {
+        if (myEpoch !== cacheEpoch) {
+          abortedMidStaff = true;
+          return;
+        }
+        const {
+          sys,
+          si,
+          strippedLine,
+          chars,
+          boxes,
+          hasVersePrefix,
+          exactVectorMatch,
+          charBoxes,
+          nChars,
+          cropX0,
+          cropX1,
+          cropW,
+          trimmedRightBar,
+          staffScaleY,
+          glyphInfo,
+          maxDrawW,
+          minEmptyScale
+        } = plan;
+
+        let drawW;
+        let warp = null;
+
+        if (info.canPixelEdit && glyphInfo) {
+          const gScale = sharedGlyphScale;
+          const baseIdealEmpty = !isStagger
+            ? 0.44
+            : (nChars <= 9 ? 0.36 : (nChars <= 12 ? 0.34 : 0.31));
+          const idealEmpty = Math.max(minEmptyScale, baseIdealEmpty * scaleX);
+          const maxEmptyFit = (maxDrawW - glyphInfo.sumGlyph * gScale) / Math.max(1, glyphInfo.sumEmpty);
+          let eScale = Math.max(minEmptyScale, Math.min(idealEmpty, maxEmptyFit));
+          const minDrawW = cw * (isCompact43 ? (isStagger ? 0.74 : 0.82) : (isStagger ? 0.58 : 0.72));
+          const naturalW = glyphInfo.sumGlyph * gScale + glyphInfo.sumEmpty * eScale;
+          if (naturalW < minDrawW && glyphInfo.sumEmpty > 10) {
+            eScale = Math.min(gScale, (minDrawW - glyphInfo.sumGlyph * gScale) / glyphInfo.sumEmpty);
+          }
+          warp = buildWarpLookup(glyphInfo.weights, glyphInfo.sumGlyph, glyphInfo.sumEmpty, gScale, eScale);
+          drawW = warp.drawW;
         } else {
-          maxAllowedGlyphScale = desiredGlyphScale;
+          const targetWFrac = isCompact43
+            ? (!isStagger ? 0.93 : (nChars <= 10 ? 0.84 : 0.92))
+            : (!isStagger ? 0.90 : (nChars <= 10 ? 0.76 : 0.88));
+          drawW = Math.round(cw * targetWFrac);
         }
+
+        const uniformScaleX = drawW / cropW;
+
+        let dstX;
+        if (!isStagger || systems.length === 1) {
+          dstX = Math.round((cw - drawW) / 2);
+        } else if (si === 0) {
+          dstX = Math.round(cw * (isCompact43 ? 0.028 : 0.044));
+        } else {
+          dstX = Math.round(Math.max(cw * (isCompact43 ? 0.030 : 0.048), cw * (isCompact43 ? 0.972 : 0.956) - drawW));
+        }
+
+        const mapSrcToDst = (absSrcX) => {
+          if (!warp) return dstX + (absSrcX - cropX0) * uniformScaleX;
+          const flx = Math.max(0, Math.min(cropW, absSrcX - cropX0));
+          const i0 = Math.min(cropW - 1, flx | 0);
+          const frac = flx - i0;
+          const dx = warp.cumDst[i0] + (warp.cumDst[i0 + 1] - warp.cumDst[i0]) * frac;
+          return dstX + dx;
+        };
+
+        const targetCenterY = systemCentersY[si] || (ch * (0.22 + si * 0.33));
+        const sH = sys.staffY1 - sys.staffY0 + 1;
+        const dstH = Math.max(1, Math.round(sH * staffScaleY));
+        const dstY = Math.round(targetCenterY - (sys.lineCenterY - sys.staffY0) * staffScaleY);
+
+        // 오선지·음표 전용 캔버스에 1:1 초선명 합성
+        sCtx.save();
+        sCtx.imageSmoothingEnabled = true;
+        sCtx.imageSmoothingQuality = 'high';
+        if (info.canPixelEdit && warp) {
+          const noteCanvas = buildWarpedHighResStaffCanvas(info, sys, cropX0, warp, dstH, staffScaleY, isNight, isProjectorRes);
+          if (!isNight) {
+            sCtx.shadowColor = 'rgba(255, 255, 255, 0.82)';
+            sCtx.shadowBlur = Math.max(0.8, 1.2 * scaleY);
+          } else {
+            sCtx.shadowColor = 'rgba(0, 0, 0, 0.92)';
+            sCtx.shadowBlur = Math.max(1.5, 2.4 * scaleY);
+            sCtx.shadowOffsetY = Math.max(1.0, 1.4 * scaleY);
+          }
+          sCtx.drawImage(noteCanvas, dstX, dstY);
+          releaseCanvas(noteCanvas);
+        } else {
+          sCtx.drawImage(img, cropX0, sys.staffY0, cropW, sH, dstX, dstY, drawW, dstH);
+        }
+
+        if (trimmedRightBar && sys.meta.lines.length >= 4) {
+          const topPy = Math.round(dstY + (sys.meta.lines[0][2] - sys.staffY0) * staffScaleY);
+          const botPy = Math.round(dstY + (sys.meta.lines[sys.meta.lines.length - 1][2] - sys.staffY0) * staffScaleY);
+          const bx = Math.round(dstX + drawW) - 2;
+          sCtx.shadowColor = 'transparent';
+          sCtx.strokeStyle = isNight ? 'rgba(232, 214, 174, 0.72)' : 'rgba(20, 26, 38, 0.86)';
+          sCtx.lineWidth = Math.max(2.0, 3.0 * scaleY);
+          sCtx.beginPath();
+          sCtx.moveTo(bx, topPy);
+          sCtx.lineTo(bx, botPy);
+          sCtx.stroke();
+        }
+        sCtx.restore();
+
+        preparedPlans.push({
+          sys,
+          si,
+          strippedLine,
+          chars,
+          boxes,
+          hasVersePrefix,
+          exactVectorMatch,
+          charBoxes,
+          nChars,
+          cropX0,
+          cropX1,
+          cropW,
+          drawW,
+          uniformScaleX,
+          warp,
+          dstX,
+          dstY,
+          dstH,
+          targetCenterY,
+          mapSrcToDst
+        });
+      });
+
+      if (abortedMidStaff || myEpoch !== cacheEpoch) {
+        releaseCanvas(staffCanvas);
+        queueReleaseCanvas(outCanvas);
+        return null;
       }
 
-      return {
-        sys,
-        si,
-        strippedLine,
-        chars,
-        boxes,
-        hasVersePrefix,
-        exactVectorMatch,
-        charBoxes,
-        nChars,
-        cropX0,
-        cropX1,
-        cropW,
-        trimmedRightBar,
-        staffScaleY,
-        glyphInfo,
-        desiredGlyphScale,
-        maxAllowedGlyphScale,
-        maxDrawW,
-        minEmptyScale
-      };
-    });
+      lruSet(staffLayerCache, staffKey, { canvas: staffCanvas, preparedPlans }, MAX_STAFF_CACHE, (e) => {
+        if (e && e.canvas) queueReleaseCanvas(e.canvas);
+      });
+      ctx.drawImage(staffCanvas, 0, 0);
+    }
 
-    // 같은 슬라이드의 1단·2단 음표 가로 배율을 동일하게 맞춰 악보 통일감 완성
-    const sharedGlyphScale = plans.reduce((acc, p) => Math.min(acc, p.maxAllowedGlyphScale), 2.42 * scaleY);
-
-    plans.forEach((plan) => {
+    let abortedMidRender = false;
+    preparedPlans.forEach((plan) => {
+      if (myEpoch !== cacheEpoch) {
+        abortedMidRender = true;
+        return;
+      }
       const {
         sys,
         si,
@@ -1339,102 +1533,22 @@
         cropX0,
         cropX1,
         cropW,
-        trimmedRightBar,
-        staffScaleY,
-        glyphInfo,
-        maxDrawW,
-        minEmptyScale
+        drawW,
+        uniformScaleX,
+        warp,
+        dstX,
+        dstY,
+        dstH,
+        targetCenterY,
+        mapSrcToDst
       } = plan;
-
-      let drawW;
-      let warp = null;
-
-      if (info.canPixelEdit && glyphInfo) {
-        const gScale = sharedGlyphScale;
-        const baseIdealEmpty = !isStagger
-          ? 0.44
-          : (nChars <= 9 ? 0.36 : (nChars <= 12 ? 0.34 : 0.31));
-        const idealEmpty = Math.max(minEmptyScale, baseIdealEmpty * scaleX);
-        const maxEmptyFit = (maxDrawW - glyphInfo.sumGlyph * gScale) / Math.max(1, glyphInfo.sumEmpty);
-        let eScale = Math.max(minEmptyScale, Math.min(idealEmpty, maxEmptyFit));
-        const minDrawW = cw * (isCompact43 ? (isStagger ? 0.74 : 0.82) : (isStagger ? 0.58 : 0.72));
-        const naturalW = glyphInfo.sumGlyph * gScale + glyphInfo.sumEmpty * eScale;
-        if (naturalW < minDrawW && glyphInfo.sumEmpty > 10) {
-          eScale = Math.min(gScale, (minDrawW - glyphInfo.sumGlyph * gScale) / glyphInfo.sumEmpty);
-        }
-        warp = buildWarpLookup(glyphInfo.weights, glyphInfo.sumGlyph, glyphInfo.sumEmpty, gScale, eScale);
-        drawW = warp.drawW;
-      } else {
-        const targetWFrac = isCompact43
-          ? (!isStagger ? 0.93 : (nChars <= 10 ? 0.84 : 0.92))
-          : (!isStagger ? 0.90 : (nChars <= 10 ? 0.76 : 0.88));
-        drawW = Math.round(cw * targetWFrac);
-      }
-
-      const uniformScaleX = drawW / cropW;
-
-      let dstX;
-      if (!isStagger || systems.length === 1) {
-        dstX = Math.round((cw - drawW) / 2);
-      } else if (si === 0) {
-        dstX = Math.round(cw * (isCompact43 ? 0.028 : 0.044));
-      } else {
-        dstX = Math.round(Math.max(cw * (isCompact43 ? 0.030 : 0.048), cw * (isCompact43 ? 0.972 : 0.956) - drawW));
-      }
-
-      const mapSrcToDst = (absSrcX) => {
-        if (!warp) return dstX + (absSrcX - cropX0) * uniformScaleX;
-        const flx = Math.max(0, Math.min(cropW, absSrcX - cropX0));
-        const i0 = Math.min(cropW - 1, flx | 0);
-        const frac = flx - i0;
-        const dx = warp.cumDst[i0] + (warp.cumDst[i0 + 1] - warp.cumDst[i0]) * frac;
-        return dstX + dx;
-      };
-
-      const targetCenterY = systemCentersY[si] || (ch * (0.22 + si * 0.33));
-      const sH = sys.staffY1 - sys.staffY0 + 1;
-      const dstH = Math.max(1, Math.round(sH * staffScaleY));
-      const dstY = Math.round(targetCenterY - (sys.lineCenterY - sys.staffY0) * staffScaleY);
-
-      // 1) 오선지·음표 그리기 (목적지 물리 해상도 1:1 초선명 합성)
-      ctx.save();
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      if (info.canPixelEdit && warp) {
-        const noteCanvas = buildWarpedHighResStaffCanvas(info, sys, cropX0, warp, dstH, staffScaleY, isNight, isProjectorRes);
-        if (!isNight) {
-          ctx.shadowColor = 'rgba(255, 255, 255, 0.82)';
-          ctx.shadowBlur = Math.max(0.8, 1.2 * scaleY);
-        } else {
-          ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
-          ctx.shadowBlur = Math.max(1.5, 2.4 * scaleY);
-          ctx.shadowOffsetY = Math.max(1.0, 1.4 * scaleY);
-        }
-        ctx.drawImage(noteCanvas, dstX, dstY);
-        releaseCanvas(noteCanvas);
-      } else {
-        ctx.drawImage(img, cropX0, sys.staffY0, cropW, sH, dstX, dstY, drawW, dstH);
-      }
-
-      if (trimmedRightBar && sys.meta.lines.length >= 4) {
-        const topPy = Math.round(dstY + (sys.meta.lines[0][2] - sys.staffY0) * staffScaleY);
-        const botPy = Math.round(dstY + (sys.meta.lines[sys.meta.lines.length - 1][2] - sys.staffY0) * staffScaleY);
-        const bx = Math.round(dstX + drawW) - 2;
-        ctx.shadowColor = 'transparent';
-        ctx.strokeStyle = isNight ? 'rgba(232, 214, 174, 0.72)' : 'rgba(20, 26, 38, 0.86)';
-        ctx.lineWidth = Math.max(2.0, 3.0 * scaleY);
-        ctx.beginPath();
-        ctx.moveTo(bx, topPy);
-        ctx.lineTo(bx, botPy);
-        ctx.stroke();
-      }
-      ctx.restore();
 
       // 2) 가사 그리기 (1:1 물리 해상도 벡터 또는 음표정렬 안전 폴백)
       const staffBottomPx = dstY + dstH;
+      const extraDownPx = Math.max(0, (sheetLyricMul - 1) * 34) * scaleY;
       const lyricBaselineY = Math.max(
-        targetCenterY + (isStagger ? 166 : 174) * scaleY,
-        staffBottomPx + (isStagger ? 76 : 82) * scaleY
+        targetCenterY + (isStagger ? 166 : 174) * scaleY + extraDownPx,
+        staffBottomPx + (isStagger ? 76 : 82) * scaleY + extraDownPx
       );
 
       if (exactVectorMatch) {
@@ -1464,10 +1578,18 @@
         else if (nChars >= 14) baseSize -= 5;
         baseSize = Math.round(baseSize * scaleY * sheetLyricMul);
 
-        let condenseX = isSerif ? (isCompact43 ? 0.85 : 0.82) : (isCompact43 ? 0.83 : 0.80);
-        const baseGlyphW = baseSize * condenseX;
-        if (minPitch < baseGlyphW * 0.90) {
-          condenseX = Math.max(0.56, (minPitch * 0.93) / baseSize);
+        // ★ 연속·단조 가로 폭 상한: 글자 크기를 키울 때 폭이 역전 축소되지 않고 전 구간 자연스럽게 커지도록 보장
+        const defaultCondense = isSerif ? (isCompact43 ? 0.85 : 0.82) : (isCompact43 ? 0.83 : 0.80);
+        const wordsCount = Math.max(1, strippedLine.trim().split(/\s+/).filter(Boolean).length);
+        const lineSpanAvail = Math.max(drawW * 0.84, drawW - (hasVersePrefix ? 96 * scaleX : 40 * scaleX));
+        const lineBudgetGlyphW = lineSpanAvail / Math.max(1, chars.length * 0.98 + Math.max(0, wordsCount - 1) * 0.34);
+        const safePitchCap = Math.max(minPitch * 1.16, lineBudgetGlyphW * 0.92);
+        const maxSafeGlyphW = Math.min(lineBudgetGlyphW, safePitchCap);
+
+        let condenseX = defaultCondense;
+        const desiredGlyphW = baseSize * defaultCondense;
+        if (desiredGlyphW > maxSafeGlyphW) {
+          condenseX = Math.max(0.54, Math.min(defaultCondense, maxSafeGlyphW / baseSize));
         }
         const effectiveGlyphW = baseSize * condenseX;
 
@@ -1478,7 +1600,7 @@
         const maxAllowedX = dstX + drawW - effectiveGlyphW * 0.52;
         const finalXs = computeCohesiveWordXs(noteXs, strippedLine, effectiveGlyphW, minAllowedX, maxAllowedX, 56 * scaleX);
 
-        // 황금 입체 절 번호 (1, 2, 3...) — 복원된 첫 음절 왼쪽 여백에 자연스럽게 배치
+        // 황금 입체 절 번호 (1, 2, 3...) — 복원된 첫 음절 왼쪽 여백에 가사 크기와 비례해 배치
         if (hasVersePrefix) {
           const digit = verseDigit || (opts.slideIndex === 0 ? '1' : '');
           if (digit && finalXs.length > 0) {
@@ -1486,13 +1608,14 @@
             const origVx = mapSrcToDst((vb[0] + vb[1]) / 2);
             const idealVx = finalXs[0] - effectiveGlyphW * 1.06;
             const vCx = Math.max(Math.round(44 * scaleX), Math.min(origVx - 8 * scaleX, idealVx));
-            drawGoldenVerseNum(ctx, digit, vCx, lyricBaselineY + Math.round(3 * scaleY), isNight, scaleY);
+            drawGoldenVerseNum(ctx, digit, vCx, lyricBaselineY + Math.round(3 * scaleY), isNight, scaleY, sheetLyricMul);
           } else if (boxes[0]) {
             const vb = boxes[0];
             const lH = sys.lyricY1 - sys.lyricY0 + 1;
             const fbBand = buildRefinedBandCanvas(info, sys.lyricY0, sys.lyricY1, null, Math.max(0, vb[0] - 2), Math.min(info.W - 1, vb[1] + 2), isNight, true);
             const pxW = (vb[1] - vb[0] + 5) * uniformScaleX;
-            ctx.drawImage(fbBand, Math.max(Math.round(24 * scaleX), finalXs[0] - effectiveGlyphW * 1.25 - pxW * 0.5), targetCenterY + Math.round(68 * scaleY), pxW, Math.min(Math.round(96 * scaleY), lH * 1.65 * scaleY));
+            const pxH = Math.max(Math.round(44 * scaleY), Math.min(Math.round(134 * scaleY), Math.round(lH * 1.60 * scaleY * sheetLyricMul)));
+            ctx.drawImage(fbBand, Math.max(Math.round(24 * scaleX), finalXs[0] - effectiveGlyphW * 1.25 - pxW * 0.5), targetCenterY + Math.round(68 * scaleY), pxW, pxH);
             releaseCanvas(fbBand);
           }
         }
@@ -1500,15 +1623,19 @@
         const fontCss = isSerif
           ? `700 ${baseSize}px "Gowun Batang", "Batang", serif`
           : `800 ${baseSize}px "Paperlogy", "Pretendard", "Malgun Gothic", sans-serif`;
+        const strokeScaleY = scaleY * Math.max(0.84, Math.min(1.16, sheetLyricMul));
 
         for (let k = 0; k < chars.length; k++) {
           if (finalXs[k] == null) continue;
-          drawHeroSyllable(ctx, chars[k], finalXs[k], lyricBaselineY, fontCss, condenseX, isNight, outlineMode, scaleY);
+          drawHeroSyllable(ctx, chars[k], finalXs[k], lyricBaselineY, fontCss, condenseX, isNight, outlineMode, strokeScaleY);
         }
       } else {
         // 안전 자동 폴백: 각 원본 음절 박스를 왜곡 없이 이동된 음표 중심 아래에 정밀 배치 + 절 번호 밀림·겹침 방지!
         const lH = sys.lyricY1 - sys.lyricY0 + 1;
-        const lyricDstH = Math.min(Math.round(96 * scaleY), Math.round(lH * 1.65 * scaleY * sheetLyricMul));
+        const lyricDstH = Math.max(
+          Math.round(44 * scaleY),
+          Math.min(Math.round(134 * scaleY), Math.round(lH * 1.60 * scaleY * sheetLyricMul))
+        );
         const lyricDstY = Math.max(targetCenterY + Math.round((isStagger ? 78 : 84) * scaleY), staffBottomPx + Math.round(4 * scaleY));
         ctx.save();
         ctx.imageSmoothingEnabled = true;
@@ -1523,7 +1650,7 @@
             ctx.shadowBlur = Math.max(2, 4 * scaleY);
           }
           if (warp && boxes.length > 0) {
-            const boxScaleX = Math.min(1.32, Math.max(0.75, lyricDstH / Math.max(30, lH) * 0.78));
+            const boxScaleX = Math.min(1.55, Math.max(0.68, lyricDstH / Math.max(30, lH) * 0.78));
             const fbHasPrefix = (
               si === 0 &&
               boxes.length >= 2 &&
@@ -1574,6 +1701,11 @@
         ctx.restore();
       }
     });
+
+    if (abortedMidRender || myEpoch !== cacheEpoch) {
+      queueReleaseCanvas(outCanvas);
+      return null;
+    }
 
     // 웹폰트가 정상 로드되고 현재 설정 세대(cacheEpoch)와 일치할 때만 캐시 저장
     let fontReadyForCache = true;
@@ -1661,9 +1793,13 @@
       if (canvasTokens.get(targetCanvas) !== token || targetCanvas.width <= 0 || targetCanvas.height <= 0) {
         return { ok: false, cancelled: true };
       }
-      if (!master || master.width <= 0 || master.height <= 0) {
+      // 설정 전환(clearRenderedCache)으로 중단된 구세대 렌더는 폴백 대신 취소로 처리
+      if (!master) {
+        return { ok: false, cancelled: true };
+      }
+      if (master.width <= 0 || master.height <= 0) {
         master = await renderToMasterCanvas(opts);
-        if (canvasTokens.get(targetCanvas) !== token || targetCanvas.width <= 0 || targetCanvas.height <= 0) {
+        if (!master || canvasTokens.get(targetCanvas) !== token || targetCanvas.width <= 0 || targetCanvas.height <= 0) {
           return { ok: false, cancelled: true };
         }
       }

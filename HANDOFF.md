@@ -71,6 +71,9 @@
 16. **고딕/명조 및 화면 설정 전환 시 동시 렌더링 경합·원본 악보 혼선 해결 (v1.1.2 정식 배포)**
     - `js/sheet-remaster.js`: 동일 `cacheKey` 동시 요청(중앙 절 카드·LIVE/NEXT 미리보기·반복 후렴) 단일 Promise 병합(`inFlightRenders`), 설정 세대 추적(`cacheEpoch`), 다음 매크로태스크 안전 GPU 해제(`queueReleaseCanvas`), 마스터 캔버스 자체 `_pixelEdited` 메타 보존, 한글 샘플 포함 폰트 프리워밍(`ensureDisplayFontsReady`) 및 `cancelCanvas`·0크기 1회 안전 재시도 추가
     - `js/app.js`, `screen.html`: `deckRenderSeq` 세대 가드, 이전 덱 캔버스 명시적 취소(`cancelCanvas`), 스크롤 컨테이너 기준 `IntersectionObserver`(`root: elVerseGridWrap`) 및 `screen.html` 캐시 시그니처(`showHeader`) 동기화 적용 — 버튼 1회 클릭만으로 전 슬라이드 카드·미리보기·성도 스크린이 원본 혼선 없이 즉시 적용
+17. **악보 글자 크기(`70%~150%`) 단조 스케일링 교정 & 오선·음표 전용 레이어 캐시 초고속화 (v1.1.3 정식 배포)**
+    - `js/sheet-remaster.js`: ① `sheetLyricMul` 체감 곡선 상향(`70%→0.73`, `100%→1.00`, `150%→1.36`) 및 `condenseX` 역전 절벽 제거(줄 폭 예산 기반 연속·단조 상한으로 `70% < 100% < 150%` 모든 카드·줄 일관 확대 보장, 150% 자간 여유·수직 베이스라인 여유 보정) ② 황금 절 번호(`drawGoldenVerseNum`) 및 폴백 가사 줄(`96px` 상한→`134px`) 글자 크기 연동 ③ 오선·음표 전용 레이어 캐시(`staffLayerCache`, 최대 12장 LRU) 분리 + 구세대 조기 중단(`myEpoch !== cacheEpoch`)으로 글씨체·글자 크기·외곽선 변경 시 4K 픽셀 워핑 재계산 0ms 초고속 반영
+    - `js/app.js`: `fontScaleSlider` `change` 즉시 반영·`A-`/`A+` 80ms 디바운스·숫자 보정 및 `renderDeck()` 타이머 정리 추가
 
 ## 교회 PC 설치 및 이후 운영 방법
 - 이 폴더를 USB에 복사해 교회 PC에서 `교회PC_설치.bat` 1회 실행 → `C:\주찬양자막송출기` 고정 설치 & 바탕화면 아이콘 생성
