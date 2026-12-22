@@ -57,6 +57,15 @@
     - `tools/check-update.ps1`, `tools/launch-app.ps1`, `tools/local-bridge.ps1` (v3): 교회 PC에서 앱 실행 시 2~3초 내 GitHub 최신 버전 자동 체크·다운로드·백업/롤백·적용(`sheets/` 및 IndexedDB 100% 보존, 오프라인 시 즉시 스킵), 앱 내 `/api/version`·`/api/update/check`·`/api/update/apply` 및 상단 버전 배지(`v1.0.0`)·업데이트 완료 토스트 지원
     - `패치_배포하기.bat`, `tools/publish-update.ps1`, `tools/install-church-pc.ps1`: 개발 노트북 원클릭 GitHub 패치 배포(최초 저장소 연결 포함) 및 교회 PC 고정 설치(`.dev-source`/`.git` 자동 제외) 지원
 
-## 다음 세션에서 이어서 검토할 만한 사항
-- 내장 찬송가 악보 화질·디자인 개선 방향 결정 (교회 복음성가/찬송가 PPT 스타일 반영 여부 포함)
-- 구찬송가(통일) 중 구가사 표현이 다른 자주 부르는 곡들 및 구찬송가 전용 76곡 중 필요한 곡 추가/정리
+14. **4K 실시간 예배 화보 악보 리마스터 & 다단검색 · 교회 설치 최종 점검 완료 (v1.1.0 정식 배포)**
+    - `js/sheet-remaster.js`, `data/worship_backgrounds.js`, `assets/backgrounds/*.webp` (9종), `assets/fonts/Paperlogy-8ExtraBold.woff2`: 내장 645장(5,455슬라이드) 악보를 실시간 4K 비균일 빈 오선 압축 + 섬세한 5선 헤어라인 + 음표 물방울 채움 + 페이퍼로지 장체/황금 절 번호로 리마스터 렌더링. 사용자 예배 화보 추가·명도 자동 감지·MRU 정렬 모달(`worshipBgDialog`) 및 스마트 다단검색(띄어쓰기 무관·공백 AND·초성) 탑재
+    - **메모리·GPU VRAM 누수 차단**: `sheet-remaster.js` LRU 캐시 축소(64→24장) 및 제거 시 `canvas.width=0; height=0` GPU 버퍼 즉시 해제, 임시 밴드/분석 캔버스 즉시 반환, 스타일 변경 시 구버전 캐시 자동 정리(`clearRenderedCache`), `renderDeck()` 기존 카드 캔버스 해제, `pptImportDialog` 닫힘 시 원본 `File` 참조 해제, `pptx-importer.js` 임시 캔버스 해제, `render_ppt_json.ps1` COM `GC.Collect` 정리
+    - **로컬 브리지 v4 (`tools/local-bridge.ps1`, `tools/launch-app.ps1`)**: Win32 `EnumDisplayMonitors` 직접 호출로 HDMI 핫플러그 실시간 감지, 예배 스크린 송출 중 `SetThreadExecutionState` Windows 절전·화면보호기 자동 방지, 앱 내 원클릭 업데이트 재시작(`_restartAfterStop` 메인 스레드 재기동 + `StandardError` 데드락 방지 + `/api/ping` 폴링 새로고침), 업로드 128MB 상향 및 413 오류 안내
+    - **교회 방송실 안전·현장 기능 추가 및 버그 일괄 수정**:
+      - `[⏳ 대기 화면]` (카운트다운/특정 시작 시각/현재 시각/환영 문구 + 절 클릭 시 자동 해제) & `[📣 긴급 알림]` (차량 이동·유아실 호출 상/하단 띠 + 자동 숨김) LIVE 프리뷰 1:1 미러링 포함
+      - `[📦 전체 백업 저장 / 📂 전체 백업 복원]` (내 교회 보관함·추가 예배 화보·화면 설정·라벨 기억·예배 순서 일괄 JSON 백업/병합 복원)
+      - `[🛡️ 곡 끝 자동 넘김 방지]` 토글(기본 ON), `[비우기]`·송출 중 항목 삭제 확인창, 전역 단축키 `Ctrl`/`Alt`/`Meta` 조합 차단, `screen-sync.js` 재전송 `sentAt` 타임스탬프 갱신, `install-church-pc.ps1` `.dev-source` 안전 정리 및 `assets\backgrounds` Unblock, `.bat`/`.vbs` CRLF 정규화, 모달 인라인 상태바(`role="status"`), 오프라인 즉시 스킵(`GetIsNetworkAvailable`)
+
+## 교회 PC 설치 및 이후 운영 방법
+- 이 폴더를 USB에 복사해 교회 PC에서 `교회PC_설치.bat` 1회 실행 → `C:\주찬양자막송출기` 고정 설치 & 바탕화면 아이콘 생성
+- 이후 개발 노트북에서 수정 후 `패치_배포하기.bat` 실행 → 교회 PC에서 앱 실행 시 2~3초 내 GitHub 자동 업데이트 적용

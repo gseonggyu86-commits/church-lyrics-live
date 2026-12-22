@@ -612,5 +612,9 @@ try {
     } catch {}
     try { [System.Runtime.InteropServices.Marshal]::ReleaseComObject($pptApp) | Out-Null } catch {}
   }
+  try {
+    [GC]::Collect()
+    [GC]::WaitForPendingFinalizers()
+  } catch {}
   try { Remove-Item -Recurse -Force -LiteralPath $tempExportDir -ErrorAction SilentlyContinue } catch {}
 }

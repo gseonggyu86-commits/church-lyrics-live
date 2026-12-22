@@ -8,15 +8,60 @@
   <link rel="icon" type="image/png" href="assets/app-icon.png">
   <link rel="shortcut icon" href="assets/app-icon.ico">
   <link rel="preload" href="assets/fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/Paperlogy-8ExtraBold.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/fonts.css">
   <link rel="stylesheet" href="css/screen.css">
 </head>
 <body class="theme-black font-sans outline-normal">
 
+  <!-- file:// 직접 열기 비상 폴백용 SVG 필터 (정상 실행 http://127.0.0.1:38471 에서는 4K 캔버스 엔진이 직접 픽셀 렌더링) -->
+  <svg width="0" height="0" style="position:absolute; pointer-events:none;" aria-hidden="true">
+    <defs>
+      <filter id="sheetFileArtFilter" color-interpolation-filters="sRGB" x="0%" y="0%" width="100%" height="100%">
+        <feColorMatrix in="SourceGraphic" type="matrix" values="
+          0.26 0    0    0    0.03
+          0    0.28 0    0    0.04
+          0    0    0.34 0    0.065
+         -0.54 -1.06 -0.20 1.66 0
+        " result="inkRaw" />
+        <feComponentTransfer in="inkRaw" result="inkCrisp">
+          <feFuncA type="gamma" amplitude="1.08" exponent="0.80" offset="0" />
+        </feComponentTransfer>
+        <feMorphology in="inkCrisp" operator="dilate" radius="1.5" result="haloDilated" />
+        <feGaussianBlur in="haloDilated" stdDeviation="0.6" result="haloSoft" />
+        <feFlood flood-color="#ffffff" flood-opacity="0.90" result="whitePaint" />
+        <feComposite in="whitePaint" in2="haloSoft" operator="in" result="whiteHalo" />
+        <feMerge>
+          <feMergeNode in="whiteHalo" />
+          <feMergeNode in="inkCrisp" />
+        </feMerge>
+      </filter>
+      <filter id="sheetFileNightFilter" color-interpolation-filters="sRGB" x="0%" y="0%" width="100%" height="100%">
+        <feColorMatrix in="SourceGraphic" type="matrix" values="
+          0    0    0    0    0.92
+          0    0    0    0    0.83
+          0    0    0    0    0.65
+         -0.54 -1.06 -0.20 1.66 0
+        " result="wRaw" />
+        <feComponentTransfer in="wRaw" result="wInk">
+          <feFuncA type="gamma" amplitude="1.08" exponent="0.80" offset="0" />
+        </feComponentTransfer>
+        <feMorphology in="wInk" operator="dilate" radius="1.8" result="dDil" />
+        <feFlood flood-color="#040712" flood-opacity="0.92" result="dPaint" />
+        <feComposite in="dPaint" in2="dDil" operator="in" result="dOut" />
+        <feMerge>
+          <feMergeNode in="dOut" />
+          <feMergeNode in="wInk" />
+        </feMerge>
+      </filter>
+    </defs>
+  </svg>
+
   <!-- 배경 레이어 -->
   <div class="bg-layer" aria-hidden="true"></div>
   <div class="bg-image-layer" id="bgImageLayer" aria-hidden="true"></div>
   <div class="bg-dim-layer" id="bgDimLayer" aria-hidden="true"></div>
+  <div class="sheet-veil-layer" id="sheetVeilLayer" aria-hidden="true"></div>
 
   <!-- 텍스트 자막 스테이지 -->
   <div class="stage-root" id="stageRoot">
@@ -40,7 +85,63 @@
   <!-- 이미지 / 악보 / PPT 슬라이드 그림 스테이지 -->
   <div class="image-stage" id="imageStage">
     <img id="slideImageEl" alt="예배 슬라이드 이미지">
+    <canvas class="sheet-remaster-canvas" id="sheetRemasterCanvas" width="1920" height="1080" aria-label="고선명 예배 악보"></canvas>
   </div>
+
+  <!-- 예배 화보 전용 상단 곡 제목 & 절 배지 -->
+  <header class="art-sheet-header" id="artSheetHeader" aria-hidden="true">
+    <div class="art-title-lockup">
+      <svg class="art-emblem-icon" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="artGoldTile" x1="0" y1="0" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#fef08a" />
+            <stop offset="50%" stop-color="#f59e0b" />
+            <stop offset="100%" stop-color="#b45309" />
+          </linearGradient>
+        </defs>
+        <rect x="4" y="4" width="17" height="17" rx="3.5" fill="url(#artGoldTile)" stroke="#5c2d08" stroke-width="2.2" />
+        <rect x="27" y="4" width="17" height="17" rx="3.5" fill="url(#artGoldTile)" stroke="#5c2d08" stroke-width="2.2" />
+        <rect x="4" y="27" width="17" height="17" rx="3.5" fill="url(#artGoldTile)" stroke="#5c2d08" stroke-width="2.2" />
+        <rect x="27" y="27" width="17" height="17" rx="3.5" fill="url(#artGoldTile)" stroke="#5c2d08" stroke-width="2.2" />
+      </svg>
+      <span class="art-hymn-num" id="artHymnNum" data-text=""></span>
+      <span class="art-title-wrap">
+        <span class="art-hymn-title" id="artHymnTitle" data-text=""></span>
+      </span>
+    </div>
+    <span class="art-verse-pill" id="artVersePill">1절</span>
+  </header>
+
+  <!-- 좌하단 슬라이드 진행 카운터 -->
+  <div class="art-slide-counter" id="artSlideCounter" aria-hidden="true"></div>
+
+  <!-- 우하단 전용 워터마크 (홀 圭 — 하나님께서 땅을 하사하심) -->
+  <div class="gyu-watermark" id="gyuWatermark" aria-hidden="true">
+    <svg viewBox="0 0 36 44" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path d="M18 3.5 L29.5 13.5 L29.5 36.5 L26 40 L10 40 L6.5 36.5 L6.5 13.5 Z" fill="currentColor" fill-opacity="0.08" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
+      <path d="M11.2 14 L18 8 L24.8 14" stroke="currentColor" stroke-width="0.9" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M18 8.3 L19.2 9.8 L18 11.3 L16.8 9.8 Z" fill="currentColor" fill-opacity="0.88"/>
+      <path d="M18 13.2 V23.2 M12.6 17.8 H23.4 M10.4 23.2 H25.6 M18 25.4 V34.8 M12.2 29.6 H23.8 M9.6 34.8 H26.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </svg>
+  </div>
+
+  <!-- 예배 시작 전 카운트다운 / 환영 대기 화면 -->
+  <section class="wait-screen-overlay" id="waitScreenOverlay" aria-label="예배 대기 화면">
+    <div class="wait-card">
+      <div class="wait-badge" id="waitBadge">예배 안내</div>
+      <div class="wait-title" id="waitTitle">하나님께 예배드리는 복된 주일입니다</div>
+      <div class="wait-timer" id="waitTimer" hidden>05:00</div>
+      <div class="wait-divider" aria-hidden="true"></div>
+      <div class="wait-subtitle" id="waitSubtitle">잠시 후 예배가 시작됩니다</div>
+      <div class="wait-clock" id="waitClock" hidden></div>
+    </div>
+  </section>
+
+  <!-- 긴급 한 줄 알림 배너 (차량 이동 / 유아실 호출 오버레이) -->
+  <aside class="urgent-alert-banner" id="urgentAlertBanner" role="status" aria-live="polite">
+    <span class="urgent-alert-badge">안내</span>
+    <span class="urgent-alert-text" id="urgentAlertText"></span>
+  </aside>
 
   <!-- 암전 (완전 검은 화면) -->
   <div class="blank-overlay" aria-hidden="true"></div>
@@ -54,6 +155,8 @@
     </div>
   </div>
 
+  <script src="data/worship_backgrounds.js"></script>
+  <script src="js/sheet-remaster.js"></script>
   <script src="js/screen-sync.js"></script>
   <script>
     (function () {
@@ -66,6 +169,7 @@
       const body = document.body;
       const bgImageLayer = document.getElementById('bgImageLayer');
       const bgDimLayer = document.getElementById('bgDimLayer');
+      const sheetVeilLayer = document.getElementById('sheetVeilLayer');
       const screenHeader = document.getElementById('screenHeader');
       const headerSongTitle = document.getElementById('headerSongTitle');
       const headerSectionBadge = document.getElementById('headerSectionBadge');
@@ -73,6 +177,21 @@
       const slideContent = document.getElementById('slideContent');
       const imageStage = document.getElementById('imageStage');
       const slideImageEl = document.getElementById('slideImageEl');
+      const sheetRemasterCanvas = document.getElementById('sheetRemasterCanvas');
+      const artSheetHeader = document.getElementById('artSheetHeader');
+      const artHymnNum = document.getElementById('artHymnNum');
+      const artHymnTitle = document.getElementById('artHymnTitle');
+      const artVersePill = document.getElementById('artVersePill');
+      const artSlideCounter = document.getElementById('artSlideCounter');
+      const gyuWatermark = document.getElementById('gyuWatermark');
+      const waitScreenOverlay = document.getElementById('waitScreenOverlay');
+      const waitBadge = document.getElementById('waitBadge');
+      const waitTitle = document.getElementById('waitTitle');
+      const waitTimer = document.getElementById('waitTimer');
+      const waitSubtitle = document.getElementById('waitSubtitle');
+      const waitClock = document.getElementById('waitClock');
+      const urgentAlertBanner = document.getElementById('urgentAlertBanner');
+      const urgentAlertText = document.getElementById('urgentAlertText');
       const footerHintText = document.getElementById('footerHintText');
       const btnEnterFullscreen = document.getElementById('btnEnterFullscreen');
       const btnCloseScreenHint = document.getElementById('btnCloseScreenHint');
@@ -93,6 +212,13 @@
       let lastRenderedData = null;
       let fadeTimer = null;
       let idleTimer = null;
+      let resizeTimer = null;
+      let screenRenderSeq = 0;
+      let waitTickInterval = null;
+      let currentWaitState = { active: false };
+      let alertAutoHideTimer = null;
+      let currentAlertState = { active: false };
+      let lastRemasterCacheKeySig = '';
       let currentSettings = {
         theme: 'black',
         fontFamily: 'sans',
@@ -102,7 +228,11 @@
         customBgImage: '',
         bgDim: 0.52,
         fadeEnabled: true,
-        sheetStyle: 'dark',
+        sheetStyle: 'art',
+        sheetBgPreset: 'embrace_cross',
+        sheetLayout: 'stagger',
+        sheetTitleMode: 'first',
+        showSlideCounter: true,
         sheetBrightness: 1.0
       };
 
@@ -143,9 +273,153 @@
         btnEnterFullscreen.textContent = document.fullscreenElement ? '⛶ 전체화면 해제' : '⛶ 전체화면 전환';
       });
 
+      function formatCountdownText(remainingMs) {
+        const totalSec = Math.max(0, Math.ceil(remainingMs / 1000));
+        if (totalSec <= 0) return '';
+        const hrs = Math.floor(totalSec / 3600);
+        const mins = Math.floor((totalSec % 3600) / 60);
+        const secs = totalSec % 60;
+        const pad2 = (n) => String(n).padStart(2, '0');
+        return hrs > 0 ? `${hrs}:${pad2(mins)}:${pad2(secs)}` : `${pad2(mins)}:${pad2(secs)}`;
+      }
+
+      function formatNowClockText() {
+        try {
+          if (typeof Temporal !== 'undefined' && Temporal.Now && Temporal.Now.plainTimeISO) {
+            const pt = Temporal.Now.plainTimeISO();
+            const h24 = pt.hour;
+            const ampm = h24 < 12 ? '오전' : '오후';
+            const h12 = h24 % 12 || 12;
+            return `${ampm} ${h12}:${String(pt.minute).padStart(2, '0')}:${String(pt.second).padStart(2, '0')}`;
+          }
+        } catch (_) {}
+        const d = new Date();
+        const h24 = d.getHours();
+        const ampm = h24 < 12 ? '오전' : '오후';
+        const h12 = h24 % 12 || 12;
+        return `${ampm} ${h12}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+      }
+
+      function tickWaitScreen() {
+        if (!currentWaitState || !currentWaitState.active) return;
+        const mode = currentWaitState.mode || 'countdown';
+        if (mode === 'countdown') {
+          const targetMs = Number(currentWaitState.targetEpochMs) || 0;
+          const remain = targetMs - Date.now();
+          if (remain <= 0) {
+            waitTimer.textContent = '곧 예배가 시작됩니다';
+            waitTimer.classList.add('is-done');
+          } else {
+            waitTimer.textContent = formatCountdownText(remain);
+            waitTimer.classList.remove('is-done');
+          }
+          waitTimer.hidden = false;
+        } else if (mode === 'clock') {
+          waitTimer.textContent = formatNowClockText();
+          waitTimer.classList.remove('is-done');
+          waitTimer.hidden = false;
+        } else {
+          waitTimer.hidden = true;
+        }
+
+        if (currentWaitState.showClock !== false && mode !== 'clock') {
+          waitClock.textContent = '현재 시각 · ' + formatNowClockText();
+          waitClock.hidden = false;
+        } else {
+          waitClock.hidden = true;
+        }
+      }
+
+      function applyWaitScreen(waitData) {
+        const next = (waitData && typeof waitData === 'object') ? waitData : { active: false };
+        currentWaitState = next;
+        const active = Boolean(next.active);
+
+        if (waitTickInterval) {
+          clearInterval(waitTickInterval);
+          waitTickInterval = null;
+        }
+
+        body.classList.toggle('is-wait-screen', active);
+        waitScreenOverlay.classList.toggle('visible', active);
+        if (!active) return;
+
+        // 대기 화면 배경: 현재 예배 화보 배경(또는 교회 배경 그림) 활용
+        const remaster = window.ChurchSheetRemaster;
+        let waitBgUrl = '';
+        let isLightBg = false;
+        if (remaster) {
+          const bgInfo = remaster.resolveSheetBackground(currentSettings.sheetStyle || 'art', currentSettings, '', false);
+          if (bgInfo && bgInfo.bgUrl) {
+            waitBgUrl = bgInfo.bgUrl;
+            isLightBg = !bgInfo.isNight;
+          }
+        }
+        if (!waitBgUrl && currentSettings.customBgImage) {
+          waitBgUrl = currentSettings.customBgImage;
+        }
+        applyBackground('', false, waitBgUrl, true);
+        waitScreenOverlay.classList.toggle('is-light-bg', isLightBg);
+        sheetVeilLayer.className = 'sheet-veil-layer';
+        if (gyuWatermark) gyuWatermark.classList.remove('on-light');
+
+        const mode = next.mode || 'countdown';
+        waitBadge.textContent = next.badge || (mode === 'countdown' ? '예배 시작 카운트다운' : '예배 안내');
+        waitTitle.textContent = next.title || '하나님께 예배드리는 복된 주일입니다';
+        waitSubtitle.textContent = next.subtitle || '잠시 후 예배가 시작됩니다';
+
+        tickWaitScreen();
+        if (mode === 'countdown' || mode === 'clock' || next.showClock !== false) {
+          waitTickInterval = setInterval(tickWaitScreen, 250);
+        }
+      }
+
+      function applyUrgentAlert(alertData) {
+        const next = (alertData && typeof alertData === 'object') ? alertData : { active: false };
+        currentAlertState = next;
+        if (alertAutoHideTimer) {
+          clearTimeout(alertAutoHideTimer);
+          alertAutoHideTimer = null;
+        }
+
+        const text = String(next.text || '').trim();
+        const expiresAt = Number(next.expiresAtMs) || 0;
+        const expired = expiresAt > 0 && Date.now() >= expiresAt;
+        const active = Boolean(next.active && text && !expired);
+
+        urgentAlertBanner.classList.toggle('pos-top', next.position === 'top');
+        if (!active) {
+          urgentAlertBanner.classList.remove('visible');
+          return;
+        }
+
+        urgentAlertText.textContent = text;
+        urgentAlertBanner.classList.add('visible');
+
+        if (expiresAt > 0) {
+          const remain = Math.max(100, expiresAt - Date.now());
+          alertAutoHideTimer = setTimeout(() => {
+            urgentAlertBanner.classList.remove('visible');
+            currentAlertState = { active: false };
+          }, remain);
+        }
+      }
+
       function applySettings(settings) {
         if (!settings || typeof settings !== 'object') return;
         currentSettings = Object.assign({}, currentSettings, settings);
+
+        // 4K 캔버스 캐시 누수 방지: 글꼴·구도·외곽선·크기가 바뀌면 이전 스타일 캐시 즉시 비우기
+        const sig = [
+          currentSettings.sheetLayout || 'stagger',
+          currentSettings.fontFamily || 'sans',
+          String(currentSettings.fontScale || 1.0),
+          currentSettings.textOutline || 'normal'
+        ].join('|');
+        if (lastRemasterCacheKeySig && lastRemasterCacheKeySig !== sig && window.ChurchSheetRemaster && window.ChurchSheetRemaster.clearRenderedCache) {
+          window.ChurchSheetRemaster.clearRenderedCache();
+        }
+        lastRemasterCacheKeySig = sig;
 
         // 테마 적용
         body.classList.remove('theme-black', 'theme-navy', 'theme-warm', 'theme-forest');
@@ -185,12 +459,14 @@
         imageStage.classList.toggle('no-header-pad', currentSettings.showHeader === false);
       }
 
-      function applyBackground(slideBgImage, useSlideBg) {
-        const activeBg = (useSlideBg && slideBgImage) ? slideBgImage : (currentSettings.customBgImage || '');
+      function applyBackground(slideBgImage, useSlideBg, customOverrideUrl, disableDim) {
+        const activeBg = customOverrideUrl !== undefined
+          ? customOverrideUrl
+          : ((useSlideBg && slideBgImage) ? slideBgImage : (currentSettings.customBgImage || ''));
         if (activeBg) {
           bgImageLayer.style.backgroundImage = 'url("' + activeBg.replace(/"/g, '\\"') + '")';
           bgImageLayer.classList.add('visible');
-          bgDimLayer.classList.add('visible');
+          bgDimLayer.classList.toggle('visible', !disableDim);
         } else {
           bgImageLayer.classList.remove('visible');
           bgImageLayer.style.backgroundImage = '';
@@ -360,6 +636,7 @@
 
       function renderSlide(data, forceRebuild = false) {
         if (!data) return;
+        const mySeq = ++screenRenderSeq;
         lastRenderedData = data;
         if (data.settings) {
           applySettings(data.settings);
@@ -367,6 +644,17 @@
 
         body.classList.toggle('is-blank', Boolean(data.isBlank));
         body.classList.toggle('is-text-hidden', Boolean(data.isTextHidden));
+
+        if (data.urgentAlert !== undefined) {
+          applyUrgentAlert(data.urgentAlert);
+        }
+
+        if (data.waitScreen && data.waitScreen.active) {
+          applyWaitScreen(data.waitScreen);
+          return;
+        } else {
+          applyWaitScreen({ active: false });
+        }
 
         // 상단 헤더 갱신
         headerSongTitle.textContent = data.songTitle || '';
@@ -387,14 +675,133 @@
         // 이미지 / 악보 슬라이드 모드
         const isImageSlide = data.displayType === 'image' && Boolean(data.slideImage);
         body.classList.toggle('is-image-slide', isImageSlide);
+        body.classList.remove('sheet-art-bright', 'sheet-art-warm', 'sheet-art-night', 'is-remaster-sheet');
+        sheetVeilLayer.className = 'sheet-veil-layer';
+        artSheetHeader.className = 'art-sheet-header';
+        artSlideCounter.className = 'art-slide-counter';
+        if (gyuWatermark) gyuWatermark.classList.remove('on-light');
+        imageStage.classList.remove('sheet-remaster-active');
+        sheetRemasterCanvas.classList.remove('file-fallback-bright', 'file-fallback-night');
+
         if (isImageSlide) {
-          let effectiveStyle = currentSettings.sheetStyle || 'dark';
-          if (data.imageTheme === 'dark-sheet') effectiveStyle = 'dark';
+          let effectiveStyle = currentSettings.sheetStyle || 'art';
+          if (data.imageTheme === 'art-sheet') effectiveStyle = 'art';
+          else if (data.imageTheme === 'dark-sheet') effectiveStyle = 'dark';
           else if (data.imageTheme === 'warm-sheet') effectiveStyle = 'warm';
           else if (data.imageTheme === 'original') effectiveStyle = 'bright';
 
+          const remaster = window.ChurchSheetRemaster;
+          const isBuiltInHymnSheet = Boolean(remaster && remaster.isBuiltInSheetUrl(data.slideImage));
+          const use4kRemaster = isBuiltInHymnSheet && effectiveStyle !== 'bright';
+
+          if (use4kRemaster) {
+            const bgInfo = remaster.resolveSheetBackground(
+              effectiveStyle,
+              currentSettings,
+              data.bgImage || '',
+              Boolean(data.useSlideBg)
+            );
+            const isNight = bgInfo.isNight;
+
+            body.classList.add('is-remaster-sheet');
+            body.classList.remove('image-opaque-bg');
+            if (isNight) body.classList.add('sheet-art-night');
+            else if (effectiveStyle === 'warm') body.classList.add('sheet-art-warm');
+            else body.classList.add('sheet-art-bright');
+            if (gyuWatermark) gyuWatermark.classList.toggle('on-light', !isNight);
+
+            // 1) 예배 화보 배경 & 은혜 빛 안개 베일
+            applyBackground('', false, bgInfo.bgUrl, true);
+            if (bgInfo.showVeil) {
+              sheetVeilLayer.classList.add('visible', isNight ? 'veil-night' : 'veil-bright');
+            }
+
+            // 2) 예배 화보 전용 상단 제목 & 절 배지
+            const showHeaderAny = currentSettings.showHeader !== false;
+            const titleMode = currentSettings.sheetTitleMode || 'first';
+            const showTitleNow = showHeaderAny && (titleMode === 'always' || (titleMode === 'first' && (data.slideIndex || 0) === 0));
+            const parsedTitle = remaster.parseHymnHeaderTitle(data.songTitle || '');
+
+            if (parsedTitle.numLabel) {
+              artHymnNum.textContent = parsedTitle.numLabel;
+              artHymnNum.dataset.text = parsedTitle.numLabel;
+              artHymnNum.style.display = '';
+            } else {
+              artHymnNum.textContent = '';
+              artHymnNum.dataset.text = '';
+              artHymnNum.style.display = 'none';
+            }
+            artHymnTitle.textContent = parsedTitle.cleanTitle;
+            artHymnTitle.dataset.text = parsedTitle.cleanTitle;
+
+            if (data.sectionName) {
+              artVersePill.textContent = data.sectionName;
+              artVersePill.style.display = '';
+            } else {
+              artVersePill.style.display = 'none';
+            }
+
+            if (showHeaderAny) {
+              artSheetHeader.classList.add('visible');
+              if (isNight) artSheetHeader.classList.add('is-night');
+              if (!showTitleNow) artSheetHeader.classList.add('hide-title');
+            }
+
+            // 3) 좌하단 슬라이드 진행 카운터 (1/9)
+            const totalS = Number(data.totalSlides) || 0;
+            const curIdx = Number(data.slideIndex);
+            if (currentSettings.showSlideCounter !== false && totalS > 1 && curIdx >= 0) {
+              artSlideCounter.textContent = (curIdx + 1) + '/' + totalS;
+              artSlideCounter.classList.add('visible');
+              if (isNight) artSlideCounter.classList.add('is-night');
+            }
+
+            // 4) 4K 실시간 리마스터 캔버스 렌더링 (글꼴·외곽선·글자크기·부드러운 전환 모두 실시간 연동!)
+            imageStage.classList.add('active', 'sheet-remaster-active');
+            imageStage.classList.remove('sheet-mode-dark', 'sheet-mode-warm', 'no-header-pad');
+            slideImageEl.classList.remove('dark-sheet-img');
+
+            const sheetFadeKey = data.slideImage + '|' + (data.slideIndex || 0);
+            const shouldFadeSheet = currentSettings.fadeEnabled !== false && sheetFadeKey !== currentRenderKey;
+            currentRenderKey = sheetFadeKey;
+            if (shouldFadeSheet) {
+              sheetRemasterCanvas.style.opacity = '0.25';
+            }
+
+            remaster.renderToCanvas(sheetRemasterCanvas, {
+              slideImage: data.slideImage,
+              lyrics: data.sheetLyrics || data.lyrics || '',
+              sectionName: data.sectionName || '',
+              slideIndex: curIdx,
+              isNight,
+              layout: currentSettings.sheetLayout || 'stagger',
+              fontFamily: currentSettings.fontFamily || 'sans',
+              fontScale: currentSettings.fontScale || 1.0,
+              textOutline: currentSettings.textOutline || 'normal',
+              showHeaderSpace: showHeaderAny
+            }).then((res) => {
+              if (mySeq !== screenRenderSeq) return;
+              if (res && res.cancelled) return;
+              sheetRemasterCanvas.style.opacity = '1';
+              if (!res || !res.ok) {
+                // 최후 안전 폴백(Fail-safe): 예기치 못한 렌더링 오류 시에도 스크린이 비지 않도록 즉시 원본 악보 이미지 표시
+                imageStage.classList.remove('sheet-remaster-active');
+                if (slideImageEl.getAttribute('src') !== data.slideImage) {
+                  slideImageEl.src = data.slideImage;
+                }
+                return;
+              }
+              if (!res.pixelEdited) {
+                sheetRemasterCanvas.classList.add(isNight ? 'file-fallback-night' : 'file-fallback-bright');
+              }
+            });
+            return;
+          }
+
+          // 외부 PPT 원본 이미지 또는 '☀️ 밝은 원본' 모드 (기존 방식 100% 보존)
           const usesLiveBg = effectiveStyle === 'dark' || effectiveStyle === 'warm';
           body.classList.toggle('image-opaque-bg', !usesLiveBg);
+          if (gyuWatermark) gyuWatermark.classList.toggle('on-light', isBuiltInHymnSheet && effectiveStyle === 'bright');
 
           imageStage.classList.add('active');
           imageStage.classList.toggle('sheet-mode-dark', effectiveStyle === 'dark');
@@ -402,19 +809,19 @@
           imageStage.classList.toggle('no-header-pad', currentSettings.showHeader === false);
           slideImageEl.classList.toggle('dark-sheet-img', effectiveStyle === 'dark');
 
-          if (slideImageEl.src !== data.slideImage) {
+          if (slideImageEl.getAttribute('src') !== data.slideImage) {
             slideImageEl.src = data.slideImage;
           }
           if (usesLiveBg) {
             applyBackground(data.bgImage || '', Boolean(data.useSlideBg));
           } else {
-            applyBackground('', false);
+            applyBackground('', false, '', true);
           }
           return;
         }
 
         body.classList.remove('image-opaque-bg');
-        imageStage.classList.remove('active', 'sheet-mode-dark', 'sheet-mode-warm');
+        imageStage.classList.remove('active', 'sheet-mode-dark', 'sheet-mode-warm', 'sheet-remaster-active');
         slideImageEl.classList.remove('dark-sheet-img');
         applyBackground(data.bgImage || '', Boolean(data.useSlideBg));
 
@@ -456,13 +863,18 @@
           body.classList.toggle('is-blank', Boolean(msg.isBlank));
         } else if (msg.type === 'SET_TEXT_HIDDEN') {
           body.classList.toggle('is-text-hidden', Boolean(msg.isTextHidden));
+        } else if (msg.type === 'SET_ALERT') {
+          applyUrgentAlert(msg.urgentAlert);
+        } else if (msg.type === 'SET_WAIT_SCREEN') {
+          applyWaitScreen(msg.waitScreen);
         } else if (msg.type === 'CLOSE_SCREEN') {
           window.close();
         }
       });
 
-      // 스크린 창에 포커스가 있어도 주요 단축키 작동
+      // 스크린 창에 포커스가 있어도 주요 단축키 작동 (Ctrl/Alt/Meta 조합은 제외)
       window.addEventListener('keydown', (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (e.code === 'ArrowRight' || e.code === 'PageDown' || e.code === 'Space') {
           e.preventDefault();
           receiver.reply({ type: 'SCREEN_NAV', action: 'next' });
@@ -478,11 +890,14 @@
         }
       });
 
-      // 창 크기/모니터 DPI 변경 시 지연 없이 즉시 글자 크기 재계산
+      // 창 크기/모니터 DPI 변경 시 디바운스 후 글자 크기 재계산
       window.addEventListener('resize', () => {
-        if (lastRenderedData) {
-          renderSlide(lastRenderedData, true);
-        }
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          if (lastRenderedData) {
+            renderSlide(lastRenderedData, true);
+          }
+        }, 80);
       });
     })();
   </script>

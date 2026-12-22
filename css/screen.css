@@ -1,20 +1,29 @@
 :root {
   color-scheme: dark;
+  --in-oklab: ;
   --screen-bg: #000000;
   --screen-fg: #ffffff;
   --screen-accent: #fbbf24;
   --screen-sky: #93c5fd;
   --font-serif: 'Gowun Batang', 'KoPubBatang', 'Nanum Myeongjo', 'Batang', '바탕', 'AppleMyungjo', Georgia, serif;
   --font-sans: 'Pretendard', 'Malgun Gothic', '맑은 고딕', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+  --font-display: 'Paperlogy', 'Pretendard', 'Malgun Gothic', sans-serif;
   --active-font: var(--font-sans);
   --font-scale: 1;
   --bg-dim: 0.52;
   --sheet-brightness: 1;
+  --sheet-veil: 0.78;
   --fade-duration: 180ms;
   /* 방송 자막 선명 외곽선 (paint-order: stroke fill 로 순백 글자 뒤에만 깔끔하게 윤곽선 배치) */
   --text-outline-width: 0.085em;
   --text-outline-color: rgba(0, 0, 0, 0.96);
   --text-shadow-sharp: 0 0.055em 0.14em rgba(0, 0, 0, 0.86);
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  :root {
+    --in-oklab: in oklab;
+  }
 }
 
 * {
@@ -113,6 +122,56 @@ body.theme-forest .bg-layer {
 
 .bg-dim-layer.visible {
   opacity: 1;
+}
+
+/* 예배 화보 전용 은혜 빛 안개 베일 (상단 악보 가독성 + 하단 십자가/풍경 보존) */
+.sheet-veil-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.sheet-veil-layer.visible.veil-bright {
+  opacity: 1;
+  background:
+    radial-gradient(ellipse 92% 68% at 54% 28%,
+      rgba(255, 254, 250, calc(0.88 * var(--sheet-veil))) 0%,
+      rgba(255, 253, 248, calc(0.60 * var(--sheet-veil))) 54%,
+      rgba(255, 252, 246, 0) 86%),
+    linear-gradient(to bottom var(--in-oklab),
+      rgba(255, 254, 251, calc(0.80 * var(--sheet-veil))) 0%,
+      rgba(255, 253, 249, calc(0.46 * var(--sheet-veil))) 48%,
+      rgba(255, 252, 246, 0) 76%);
+}
+
+.sheet-veil-layer.visible.veil-night {
+  opacity: 1;
+  background:
+    radial-gradient(ellipse 96% 68% at 52% 30%,
+      rgba(5, 9, 20, calc(0.76 * var(--sheet-veil))) 0%,
+      rgba(5, 9, 20, calc(0.42 * var(--sheet-veil))) 56%,
+      rgba(5, 9, 20, 0) 88%),
+    linear-gradient(to bottom var(--in-oklab),
+      rgba(4, 7, 16, calc(0.80 * var(--sheet-veil))) 0%,
+      rgba(4, 7, 16, calc(0.38 * var(--sheet-veil))) 54%,
+      rgba(4, 7, 16, 0) 80%);
+}
+
+/* 예배 화보 모드 시 바탕 기본 톤 (사진 로딩 전/종이톤용) */
+body.sheet-art-bright .bg-layer {
+  background: radial-gradient(ellipse 110% 85% at 50% 25%, #fffdf8 0%, #f5efe3 65%, #e8dcc8 100%);
+}
+
+body.sheet-art-warm .bg-layer {
+  background: radial-gradient(ellipse 110% 85% at 50% 25%, #fbf6ea 0%, #f2e7d2 68%, #e4d5b7 100%);
+}
+
+body.sheet-art-bright .bg-image-layer,
+body.sheet-art-night .bg-image-layer {
+  background-position: center bottom;
 }
 
 /* 메인 콘텐츠 스테이지 */
@@ -493,6 +552,437 @@ body.is-image-slide.image-opaque-bg .image-stage img {
 .image-stage.sheet-mode-warm img {
   filter: sepia(0.24) brightness(calc(0.84 * var(--sheet-brightness, 1))) contrast(1.12) drop-shadow(0 10px 28px rgba(0, 0, 0, 0.72));
   box-shadow: none;
+}
+
+/* 4K 실시간 리마스터 악보 캔버스 스테이지 */
+.image-stage.sheet-remaster-active {
+  background: transparent;
+  mix-blend-mode: normal;
+  padding: 0;
+}
+
+.image-stage.sheet-remaster-active img {
+  display: none !important;
+}
+
+.sheet-remaster-canvas {
+  display: none;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  object-position: center;
+  filter: brightness(var(--sheet-brightness, 1));
+  transition: opacity var(--fade-duration) ease, filter 0.2s ease;
+}
+
+.image-stage.sheet-remaster-active .sheet-remaster-canvas {
+  display: block;
+}
+
+.sheet-remaster-canvas.file-fallback-bright {
+  filter: url(#sheetFileArtFilter) brightness(var(--sheet-brightness, 1));
+}
+
+.sheet-remaster-canvas.file-fallback-night {
+  filter: url(#sheetFileNightFilter) brightness(var(--sheet-brightness, 1));
+}
+
+/* 4K 리마스터 악보 활성 시 기존 파란 텍스트 헤더는 숨기고 전용 예배 화보 헤더 사용 */
+body.is-remaster-sheet .stage-root {
+  visibility: hidden;
+  opacity: 0;
+}
+
+/* 예배 화보 전용 상단 제목 & 절 배지 */
+.art-sheet-header {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  padding: 2.3vh 4.6vw 0;
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  pointer-events: none;
+  transition: opacity var(--fade-duration) ease;
+}
+
+.art-sheet-header.visible {
+  display: flex;
+}
+
+.art-sheet-header.hide-title .art-title-lockup {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.art-title-lockup {
+  display: flex;
+  align-items: center;
+  gap: 1.0vw;
+  min-width: 0;
+  transition: opacity var(--fade-duration) ease;
+}
+
+.art-emblem-icon {
+  width: clamp(26px, 2.3vw, 48px);
+  height: clamp(26px, 2.3vw, 48px);
+  flex-shrink: 0;
+  filter: drop-shadow(0 2px 6px rgba(74, 38, 8, 0.34));
+}
+
+.art-hymn-num {
+  position: relative;
+  display: inline-block;
+  font-family: var(--font-serif);
+  font-size: clamp(22px, 2.3vw, 46px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #8c4a14;
+  -webkit-text-stroke: 0.085em rgba(56, 26, 6, 0.90);
+  paint-order: stroke fill;
+  text-shadow: 0 3px 9px rgba(58, 28, 6, 0.24), 0 0 12px rgba(255, 246, 224, 0.9);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.art-hymn-num::after {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to bottom var(--in-oklab), #fff0b8 0%, #f59e0b 58%, #9a470c 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 0px transparent;
+  text-shadow: none;
+  pointer-events: none;
+}
+
+.art-title-wrap {
+  display: inline-block;
+  transform: scaleX(0.86);
+  transform-origin: left center;
+  min-width: 0;
+}
+
+.art-hymn-title {
+  position: relative;
+  display: inline-block;
+  font-family: var(--font-display);
+  font-size: clamp(26px, 3.0vw, 58px);
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  line-height: 1.12;
+  color: #b86114;
+  -webkit-text-stroke: 0.082em rgba(56, 26, 6, 0.92);
+  paint-order: stroke fill;
+  text-shadow:
+    0 3px 10px rgba(58, 28, 6, 0.28),
+    0 0 14px rgba(255, 244, 212, 0.92);
+  white-space: nowrap;
+}
+
+body.font-serif .art-hymn-title {
+  font-family: var(--font-serif);
+  font-weight: 700;
+}
+
+.art-hymn-title::after {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to bottom var(--in-oklab), #fff2bd 0%, #f59e0b 54%, #b45309 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 0px transparent;
+  text-shadow: none;
+  pointer-events: none;
+}
+
+.art-verse-pill {
+  font-family: var(--font-sans);
+  font-size: clamp(13px, 1.1vw, 21px);
+  font-weight: 800;
+  color: #5c3412;
+  background: rgba(255, 251, 242, 0.88);
+  border: 1.5px solid rgba(180, 114, 38, 0.38);
+  padding: 0.26em 0.88em;
+  border-radius: 999px;
+  box-shadow: 0 2px 10px rgba(72, 40, 12, 0.10);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.art-sheet-header.is-night .art-hymn-num,
+.art-sheet-header.is-night .art-hymn-title {
+  -webkit-text-stroke: 0.088em rgba(10, 8, 6, 0.96);
+  text-shadow: 0 4px 16px rgba(0, 0, 0, 0.88);
+}
+
+.art-sheet-header.is-night .art-verse-pill {
+  color: #fef3c7;
+  background: rgba(15, 23, 42, 0.65);
+  border-color: rgba(251, 191, 36, 0.42);
+}
+
+/* 좌하단 슬라이드 진행 카운터 (1/9) */
+.art-slide-counter {
+  position: fixed;
+  left: 3.4vw;
+  bottom: 3.0vh;
+  z-index: 20;
+  display: none;
+  font-family: var(--font-serif);
+  font-size: clamp(18px, 1.95vw, 38px);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #ffffff;
+  -webkit-text-stroke: 0.13em rgba(34, 20, 8, 0.86);
+  paint-order: stroke fill;
+  text-shadow: 0 3px 10px rgba(0, 0, 0, 0.48);
+  pointer-events: none;
+  transition: opacity var(--fade-duration) ease;
+}
+
+.art-slide-counter.visible {
+  display: block;
+}
+
+.art-slide-counter.is-night {
+  color: rgba(255, 248, 235, 0.94);
+  -webkit-text-stroke: 0.10em rgba(0, 0, 0, 0.92);
+}
+
+/* 우하단 전용 워터마크 (홀 圭 — 하나님께서 땅을 하사하심) */
+.gyu-watermark {
+  position: fixed;
+  right: 2.7vw;
+  bottom: 2.5vh;
+  z-index: 22;
+  width: clamp(20px, 1.85vw, 34px);
+  height: auto;
+  color: rgba(253, 230, 138, 0.36);
+  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.45));
+  pointer-events: none;
+  user-select: none;
+  transition: opacity var(--fade-duration) ease, color 0.25s ease;
+}
+
+.gyu-watermark svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.gyu-watermark.on-light {
+  color: rgba(114, 68, 22, 0.36);
+  filter: drop-shadow(0 0 4px rgba(255, 250, 236, 0.78));
+}
+
+/* 자막만 숨기기: 화보 헤더·카운터·워터마크도 함께 숨기고 배경만 유지 */
+body.is-text-hidden .art-sheet-header,
+body.is-text-hidden .art-slide-counter,
+body.is-text-hidden .gyu-watermark {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
+/* 예배 시작 전 카운트다운 / 환영 대기 화면 오버레이 */
+.wait-screen-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 5vh 6vw;
+  text-align: center;
+  background: radial-gradient(ellipse 95% 85% at 50% 45%, rgba(6, 11, 24, 0.42) 0%, rgba(4, 7, 16, 0.72) 100%);
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+
+.wait-screen-overlay.visible {
+  display: flex;
+  opacity: 1;
+}
+
+.wait-screen-overlay.is-light-bg {
+  background: radial-gradient(ellipse 95% 85% at 50% 45%, rgba(10, 16, 30, 0.34) 0%, rgba(6, 10, 22, 0.62) 100%);
+}
+
+.wait-card {
+  max-width: min(86vw, 1520px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(16px, 2.4vh, 34px);
+}
+
+.wait-badge {
+  font-family: var(--font-sans);
+  font-size: clamp(1rem, 0.8rem + 0.85vw, 1.75rem);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #fef3c7;
+  background: rgba(15, 23, 42, 0.66);
+  border: 1.5px solid rgba(251, 191, 36, 0.58);
+  padding: 0.36em 1.25em;
+  border-radius: 999px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+}
+
+.wait-title {
+  font-family: var(--font-display);
+  font-size: clamp(2.6rem, 1.5rem + 3.4vw, 5.8rem);
+  font-weight: 800;
+  line-height: 1.24;
+  letter-spacing: -0.015em;
+  color: #ffffff;
+  word-break: keep-all;
+  text-wrap: balance;
+  -webkit-text-stroke: 0.07em rgba(0, 0, 0, 0.92);
+  paint-order: stroke fill;
+  text-shadow: 0 6px 24px rgba(0, 0, 0, 0.75);
+}
+
+body.font-serif .wait-title {
+  font-family: var(--font-serif);
+  font-weight: 700;
+}
+
+.wait-timer {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(4.2rem, 2.4rem + 6.4vw, 9.8rem);
+  font-weight: 900;
+  line-height: 1.04;
+  letter-spacing: 0.04em;
+  color: #fde68a;
+  -webkit-text-stroke: 0.055em rgba(15, 10, 4, 0.95);
+  paint-order: stroke fill;
+  text-shadow: 0 8px 34px rgba(0, 0, 0, 0.78), 0 0 28px rgba(251, 191, 36, 0.28);
+}
+
+.wait-timer.is-done {
+  font-size: clamp(2.2rem, 1.2rem + 2.6vw, 4.4rem);
+  color: #bae6fd;
+  letter-spacing: -0.01em;
+}
+
+.wait-timer[hidden] {
+  display: none;
+}
+
+.wait-divider {
+  width: clamp(90px, 12vw, 180px);
+  height: 3.5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, rgba(251, 191, 36, 0.92), transparent);
+}
+
+.wait-subtitle {
+  font-family: var(--font-sans);
+  font-size: clamp(1.3rem, 0.85rem + 1.25vw, 2.45rem);
+  font-weight: 700;
+  line-height: 1.55;
+  color: #f1f5f9;
+  white-space: pre-line;
+  word-break: keep-all;
+  -webkit-text-stroke: 0.06em rgba(0, 0, 0, 0.9);
+  paint-order: stroke fill;
+  text-shadow: 0 4px 16px rgba(0, 0, 0, 0.82);
+}
+
+.wait-clock {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(1.05rem, 0.75rem + 0.8vw, 1.65rem);
+  font-weight: 700;
+  color: rgba(226, 232, 240, 0.9);
+  background: rgba(9, 14, 26, 0.56);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  padding: 0.32em 1.05em;
+  border-radius: 999px;
+  margin-top: 6px;
+}
+
+.wait-clock[hidden] {
+  display: none;
+}
+
+body.is-wait-screen .stage-root,
+body.is-wait-screen .image-stage,
+body.is-wait-screen .art-sheet-header,
+body.is-wait-screen .art-slide-counter {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+/* 긴급 한 줄 알림 배너 (차량 이동 / 유아실 호출 오버레이) */
+.urgent-alert-banner {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%) translateY(18px);
+  bottom: 3.4vh;
+  z-index: 38;
+  max-width: min(92vw, 1800px);
+  display: flex;
+  align-items: center;
+  gap: 0.65em;
+  padding: 0.52em 1.25em;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 2.5px solid rgba(251, 191, 36, 0.9);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: clamp(1.35rem, 0.9rem + 1.45vw, 2.7rem);
+  font-weight: 800;
+  line-height: 1.32;
+  letter-spacing: -0.01em;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.75);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.urgent-alert-banner.pos-top {
+  top: 3.2vh;
+  bottom: auto;
+  transform: translateX(-50%) translateY(-18px);
+}
+
+.urgent-alert-banner.visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.urgent-alert-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.14em 0.55em;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #1c1003;
+  font-size: 0.74em;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  text-shadow: none;
+  flex-shrink: 0;
+}
+
+.urgent-alert-text {
+  word-break: keep-all;
 }
 
 /* 암전 (완전 검은 화면) 오버레이 */

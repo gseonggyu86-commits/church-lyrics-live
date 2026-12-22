@@ -1166,6 +1166,8 @@
           } catch (_) {
             out = canvas.toDataURL('image/jpeg', 0.93);
           }
+          canvas.width = 0;
+          canvas.height = 0;
           cleanup();
           resolve({ dataUrl: out, isDarkTransparent });
         } catch (_) {
@@ -1248,6 +1250,8 @@
           } catch (_) {
             out = canvas.toDataURL('image/jpeg', 0.9);
           }
+          canvas.width = 0;
+          canvas.height = 0;
           done();
           resolve(out);
         } catch (_) {
@@ -2585,20 +2589,25 @@
           onProgress({ fileName: file.name, current: i + 1, total: files.length, isBridge: usePptBridge });
         }
         let handledByBridge = false;
+        let bridgeErrorMsg = '';
         if (usePptBridge) {
           try {
             results.push(await renderPptViaBridge(file, options));
             handledByBridge = true;
           } catch (bridgeErr) {
+            bridgeErrorMsg = (bridgeErr && bridgeErr.message) ? bridgeErr.message : '';
             console.warn('PowerPoint 브리지 변환 폴백:', bridgeErr);
           }
         }
         if (!handledByBridge) {
-          if (/\.(pptx|ppsx|pptm)$/i.test(lower)) {
-            results.push(await parsePptxFile(file, options));
-          } else {
-            results.push(await parseLegacyPptFile(file, options));
+          const parsedFallback = /\.(pptx|ppsx|pptm)$/i.test(lower)
+            ? await parsePptxFile(file, options)
+            : await parseLegacyPptFile(file, options);
+          if (bridgeErrorMsg && parsedFallback) {
+            parsedFallback.warnings = Array.isArray(parsedFallback.warnings) ? parsedFallback.warnings : [];
+            parsedFallback.warnings.unshift(`PowerPoint 원본 엔진 변환 대신 내장 파서로 열었습니다 (${bridgeErrorMsg}).`);
           }
+          results.push(parsedFallback);
         }
       } else if (lower.endsWith('.txt')) {
         if (onProgress) {

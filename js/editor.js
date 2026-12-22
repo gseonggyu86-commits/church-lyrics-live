@@ -18,7 +18,20 @@
   let workingSlides = [];
   let editingItemId = null;
   let editingHymnVersion = null;
+  let editingSourceTitle = '';
   let onSaveCallback = null;
+
+  function showEditorNotice(msg) {
+    const el = document.getElementById('editorStatusMsg');
+    if (!el) return;
+    if (!msg) {
+      el.textContent = '';
+      el.hidden = true;
+      return;
+    }
+    el.textContent = msg;
+    el.hidden = false;
+  }
 
   function uid(prefix) {
     return (prefix || 'item') + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
@@ -366,8 +379,10 @@
   });
 
   document.getElementById('btnSaveEditor').addEventListener('click', () => {
+    showEditorNotice('');
     const title = inputTitle.value.trim();
     if (!title) {
+      showEditorNotice('⚠️ 제목을 먼저 입력해 주세요.');
       inputTitle.focus();
       return;
     }
@@ -392,6 +407,9 @@
       .filter((s) => s.displayType === 'image' ? Boolean(s.slideImage) : Boolean(s.lyricsNew || s.subtitle));
 
     if (cleanedSlides.length === 0) {
+      showEditorNotice('⚠️ 최소 1개 이상의 절에 자막 가사(또는 이미지)를 입력해 주세요.');
+      const firstTa = slidesContainer.querySelector('textarea');
+      if (firstTa) firstTa.focus();
       return;
     }
 
@@ -402,6 +420,9 @@
       layoutType: selectLayout.value || 'text',
       sections: cleanedSlides
     };
+    if (editingSourceTitle) {
+      savedItem.sourceTitle = editingSourceTitle;
+    }
     if (editingHymnVersion === 'old' || editingHymnVersion === 'new') {
       savedItem.hymnVersion = editingHymnVersion;
     }
@@ -416,7 +437,9 @@
   function openForNew(presetType, onSave) {
     editingItemId = null;
     editingHymnVersion = null;
+    editingSourceTitle = '';
     onSaveCallback = onSave;
+    showEditorNotice('');
     titleEl.textContent = '✨ 새 자막 / 예배 순서 만들기';
     bulkTextarea.value = '';
     chkSaveToCustomLib.checked = true;
@@ -462,7 +485,9 @@
   function openForItem(item, onSave, focusSlideIndex = -1, customHeading = '') {
     editingItemId = item.id || null;
     editingHymnVersion = item.hymnVersion || null;
+    editingSourceTitle = item.sourceTitle || '';
     onSaveCallback = onSave;
+    showEditorNotice('');
     titleEl.textContent = customHeading || ('✎ 편집: ' + (item.title || '자막'));
     inputTitle.value = item.title || '';
     selectCategory.value = item.category || '찬양';

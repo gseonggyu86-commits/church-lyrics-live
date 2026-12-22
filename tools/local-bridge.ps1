@@ -40,6 +40,8 @@ public class ChurchBridgeServer
     private TcpListener _listener;
     private volatile bool _running = false;
     private volatile bool _stopRequested = false;
+    private volatile bool _restartAfterStop = false;
+    private volatile bool _sleepPrevented = false;
 
     private readonly object _stateLock = new object();
     private string _lastSlideJson = "";
@@ -98,12 +100,29 @@ public class ChurchBridgeServer
     private const int SW_SHOWNOACTIVATE = 4;
     private const int MONITOR_DEFAULTTONEAREST = 2;
     private const int MDT_EFFECTIVE_DPI = 0;
+    private const uint MONITORINFOF_PRIMARY = 1;
+    private const uint ES_CONTINUOUS = 0x80000000u;
+    private const uint ES_SYSTEM_REQUIRED = 0x00000001u;
+    private const uint ES_DISPLAY_REQUIRED = 0x00000002u;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT { public int X; public int Y; }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct MONITORINFOEX
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string szDevice;
+    }
+
+    private delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, ref RECT lprcMonitor, IntPtr dwData);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct DISPLAY_DEVICE
@@ -133,6 +152,15 @@ public class ChurchBridgeServer
 
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFOEX lpmi);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint SetThreadExecutionState(uint esFlags);
 
     [DllImport("shcore.dll")]
     private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
@@ -265,6 +293,27 @@ public class ChurchBridgeServer
             try { _listener.Stop(); } catch { }
             CloseManagedScreenInternal();
             CloseAllSseClients();
+            if (_restartAfterStop)
+            {
+                try
+                {
+                    Thread.Sleep(250);
+                    string psExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"System32\WindowsPowerShell\v1.0\powershell.exe");
+                    if (!File.Exists(psExe)) psExe = "powershell.exe";
+                    string bridgePath = Path.Combine(Path.Combine(_appDir, "tools"), "local-bridge.ps1");
+                    ProcessStartInfo relaunch = new ProcessStartInfo();
+                    relaunch.FileName = psExe;
+                    relaunch.Arguments = string.Format(
+                        "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{0}\" -AppDir \"{1}\" -Port {2}",
+                        bridgePath, _appDir, _port
+                    );
+                    relaunch.UseShellExecute = false;
+                    relaunch.CreateNoWindow = true;
+                    relaunch.WorkingDirectory = _appDir;
+                    Process.Start(relaunch);
+                }
+                catch { }
+            }
         }
     }
 
@@ -279,66 +328,97 @@ public class ChurchBridgeServer
     {
         int tick = 0;
         bool prevScreenOpen = false;
-        while (_running && !_stopRequested)
+        try
         {
-            Thread.Sleep(500);
-            tick++;
-
-            // Periodically send SSE keepalive & monitor screen window life
-            if (tick % 30 == 0)
+            while (_running && !_stopRequested)
             {
-                SendKeepAlive(_screenClients);
-                SendKeepAlive(_consoleClients);
-            }
+                Thread.Sleep(500);
+                tick++;
 
-            if (tick % 3 == 0)
-            {
-                bool nowOpen = IsManagedScreenAlive();
-                if (nowOpen != prevScreenOpen)
+                // Periodically send SSE keepalive & monitor screen window life
+                if (tick % 30 == 0)
                 {
-                    prevScreenOpen = nowOpen;
-                    BroadcastBridgeStatusToConsoles();
-                    if (!nowOpen)
+                    SendKeepAlive(_screenClients);
+                    SendKeepAlive(_consoleClients);
+                }
+
+                if (tick % 3 == 0)
+                {
+                    bool nowOpen = IsManagedScreenAlive();
+                    if (nowOpen != prevScreenOpen)
                     {
-                        BroadcastToRole("console", "{\"__churchSync\":true,\"type\":\"SCREEN_BYE\",\"fromBridge\":true}");
+                        prevScreenOpen = nowOpen;
+                        UpdateSleepPreventionOnWatchdogThread(nowOpen);
+                        BroadcastBridgeStatusToConsoles();
+                        if (!nowOpen)
+                        {
+                            BroadcastToRole("console", "{\"__churchSync\":true,\"type\":\"SCREEN_BYE\",\"fromBridge\":true}");
+                        }
+                    }
+                    else if (nowOpen && tick % 60 == 0)
+                    {
+                        // Refresh execution state periodically during long worship services / sermons
+                        UpdateSleepPreventionOnWatchdogThread(true);
                     }
                 }
-            }
 
-            if (!_noAutoShutdown)
-            {
-                int consoleCount;
-                lock (_stateLock) { consoleCount = _consoleClients.Count; }
-
-                if (_hasEverHadConsole)
+                if (!_noAutoShutdown)
                 {
-                    if (consoleCount == 0)
+                    int consoleCount;
+                    lock (_stateLock) { consoleCount = _consoleClients.Count; }
+
+                    if (_hasEverHadConsole)
                     {
-                        if (_consoleZeroSinceUtc == DateTime.MinValue)
+                        if (consoleCount == 0)
                         {
-                            _consoleZeroSinceUtc = DateTime.UtcNow;
+                            if (_consoleZeroSinceUtc == DateTime.MinValue)
+                            {
+                                _consoleZeroSinceUtc = DateTime.UtcNow;
+                            }
+                            else if ((DateTime.UtcNow - _consoleZeroSinceUtc).TotalSeconds >= 10.0)
+                            {
+                                RequestStop();
+                                return;
+                            }
                         }
-                        else if ((DateTime.UtcNow - _consoleZeroSinceUtc).TotalSeconds >= 10.0)
+                        else
+                        {
+                            _consoleZeroSinceUtc = DateTime.MinValue;
+                        }
+                    }
+                    else
+                    {
+                        if ((DateTime.UtcNow - _startedAtUtc).TotalSeconds >= 60.0)
                         {
                             RequestStop();
                             return;
                         }
                     }
-                    else
-                    {
-                        _consoleZeroSinceUtc = DateTime.MinValue;
-                    }
-                }
-                else
-                {
-                    if ((DateTime.UtcNow - _startedAtUtc).TotalSeconds >= 60.0)
-                    {
-                        RequestStop();
-                        return;
-                    }
                 }
             }
         }
+        finally
+        {
+            UpdateSleepPreventionOnWatchdogThread(false);
+        }
+    }
+
+    private void UpdateSleepPreventionOnWatchdogThread(bool prevent)
+    {
+        try
+        {
+            if (prevent)
+            {
+                SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+                _sleepPrevented = true;
+            }
+            else if (_sleepPrevented)
+            {
+                SetThreadExecutionState(ES_CONTINUOUS);
+                _sleepPrevented = false;
+            }
+        }
+        catch { }
     }
 
     private void HandleClientSafe(object state)
@@ -356,8 +436,17 @@ public class ChurchBridgeServer
             string rawPath;
             Dictionary<string, string> headers;
             byte[] body;
-            if (!ReadHttpRequest(stream, out method, out rawPath, out headers, out body))
+            bool payloadTooLarge;
+            if (!ReadHttpRequest(stream, out method, out rawPath, out headers, out body, out payloadTooLarge))
             {
+                return;
+            }
+            if (payloadTooLarge)
+            {
+                var err = new Dictionary<string, object>();
+                err["ok"] = false;
+                err["error"] = "파일 크기가 너무 큽니다 (최대 128MB). 이미지를 줄이거나 분할해 주세요.";
+                WriteJson(stream, 413, err);
                 return;
             }
 
@@ -381,7 +470,7 @@ public class ChurchBridgeServer
                 var resp = new Dictionary<string, object>();
                 resp["ok"] = true;
                 resp["app"] = "ChurchLyricsLive";
-                resp["bridgeVersion"] = 3;
+                resp["bridgeVersion"] = 4;
                 resp["hasPowerPoint"] = _hasPowerPoint;
                 resp["appDir"] = _appDir;
                 resp["port"] = _port;
@@ -735,44 +824,77 @@ public class ChurchBridgeServer
 
     public List<MonitorInfo> GetMonitors()
     {
-        Screen[] all = Screen.AllScreens;
-        List<Screen> ordered = new List<Screen>();
-        for (int i = 0; i < all.Length; i++)
+        List<MonitorInfo> rawList = new List<MonitorInfo>();
+        try
         {
-            if (all[i].Primary) ordered.Add(all[i]);
+            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr hMonitor, IntPtr hdcMonitor, ref RECT lprcMonitor, IntPtr dwData) {
+                MONITORINFOEX mi = new MONITORINFOEX();
+                mi.cbSize = Marshal.SizeOf(typeof(MONITORINFOEX));
+                if (GetMonitorInfo(hMonitor, ref mi))
+                {
+                    MonitorInfo m = new MonitorInfo();
+                    m.id = mi.szDevice ?? "";
+                    m.deviceName = mi.szDevice ?? "";
+                    m.friendlyName = GetFriendlyMonitorName(m.deviceName);
+                    m.primary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
+                    m.x = mi.rcMonitor.Left;
+                    m.y = mi.rcMonitor.Top;
+                    m.width = mi.rcMonitor.Right - mi.rcMonitor.Left;
+                    m.height = mi.rcMonitor.Bottom - mi.rcMonitor.Top;
+                    m.workX = mi.rcWork.Left;
+                    m.workY = mi.rcWork.Top;
+                    m.workWidth = mi.rcWork.Right - mi.rcWork.Left;
+                    m.workHeight = mi.rcWork.Bottom - mi.rcWork.Top;
+                    m.scale = GetMonitorScalePercent(new Rectangle(m.x, m.y, m.width, m.height));
+                    rawList.Add(m);
+                }
+                return true;
+            }, IntPtr.Zero);
         }
-        List<Screen> secondaries = new List<Screen>();
-        for (int i = 0; i < all.Length; i++)
+        catch { }
+
+        if (rawList.Count == 0)
         {
-            if (!all[i].Primary) secondaries.Add(all[i]);
+            Screen[] all = Screen.AllScreens;
+            for (int i = 0; i < all.Length; i++)
+            {
+                Screen s = all[i];
+                MonitorInfo m = new MonitorInfo();
+                m.id = s.DeviceName;
+                m.deviceName = s.DeviceName;
+                m.friendlyName = GetFriendlyMonitorName(s.DeviceName);
+                m.primary = s.Primary;
+                m.x = s.Bounds.X;
+                m.y = s.Bounds.Y;
+                m.width = s.Bounds.Width;
+                m.height = s.Bounds.Height;
+                m.workX = s.WorkingArea.X;
+                m.workY = s.WorkingArea.Y;
+                m.workWidth = s.WorkingArea.Width;
+                m.workHeight = s.WorkingArea.Height;
+                m.scale = GetMonitorScalePercent(s.Bounds);
+                rawList.Add(m);
+            }
         }
-        secondaries.Sort(delegate(Screen a, Screen b) {
-            int cmp = a.Bounds.X.CompareTo(b.Bounds.X);
-            return cmp != 0 ? cmp : a.Bounds.Y.CompareTo(b.Bounds.Y);
+
+        List<MonitorInfo> ordered = new List<MonitorInfo>();
+        List<MonitorInfo> secondaries = new List<MonitorInfo>();
+        for (int i = 0; i < rawList.Count; i++)
+        {
+            if (rawList[i].primary) ordered.Add(rawList[i]);
+            else secondaries.Add(rawList[i]);
+        }
+        secondaries.Sort(delegate(MonitorInfo a, MonitorInfo b) {
+            int cmp = a.x.CompareTo(b.x);
+            return cmp != 0 ? cmp : a.y.CompareTo(b.y);
         });
         ordered.AddRange(secondaries);
 
-        List<MonitorInfo> list = new List<MonitorInfo>();
         for (int i = 0; i < ordered.Count; i++)
         {
-            Screen s = ordered[i];
-            MonitorInfo m = new MonitorInfo();
+            MonitorInfo m = ordered[i];
             m.index = i;
-            m.id = s.DeviceName;
-            m.deviceName = s.DeviceName;
-            m.friendlyName = GetFriendlyMonitorName(s.DeviceName);
-            m.primary = s.Primary;
-            m.x = s.Bounds.X;
-            m.y = s.Bounds.Y;
-            m.width = s.Bounds.Width;
-            m.height = s.Bounds.Height;
-            m.workX = s.WorkingArea.X;
-            m.workY = s.WorkingArea.Y;
-            m.workWidth = s.WorkingArea.Width;
-            m.workHeight = s.WorkingArea.Height;
-            m.scale = GetMonitorScalePercent(s.Bounds);
-
-            string roleTag = s.Primary ? "주 모니터 · 방송실" : "확장 모니터 · 스크린";
+            string roleTag = m.primary ? "주 모니터 · 방송실" : "확장 모니터 · 스크린";
             if (!string.IsNullOrEmpty(m.friendlyName) && m.friendlyName != "Generic PnP Monitor" && m.friendlyName != "일반 PnP 모니터")
             {
                 m.label = string.Format("모니터 {0} ({1} · {2})", i + 1, roleTag, m.friendlyName);
@@ -781,9 +903,8 @@ public class ChurchBridgeServer
             {
                 m.label = string.Format("모니터 {0} ({1})", i + 1, roleTag);
             }
-            list.Add(m);
         }
-        return list;
+        return ordered;
     }
 
     private static string GetFriendlyMonitorName(string deviceName)
@@ -859,10 +980,11 @@ public class ChurchBridgeServer
         var resp = new Dictionary<string, object>();
         resp["ok"] = true;
         resp["bridge"] = true;
-        resp["bridgeVersion"] = 3;
+        resp["bridgeVersion"] = 4;
         resp["port"] = _port;
         resp["browserName"] = _browserName;
         resp["hasPowerPoint"] = _hasPowerPoint;
+        resp["sleepPrevented"] = alive;
         resp["hasExtendedMonitor"] = hasExtended;
         resp["recommendedMonitorIndex"] = recommendedIndex;
         resp["screenOpen"] = alive;
@@ -1303,8 +1425,23 @@ public class ChurchBridgeServer
             string stdout = "";
             using (Process p = Process.Start(psi))
             {
-                stdout = p.StandardOutput.ReadToEnd();
-                p.WaitForExit(restartOnApply ? 60000 : 12000);
+                // Drain StandardError asynchronously to prevent buffer deadlock
+                p.ErrorDataReceived += delegate { };
+                p.BeginErrorReadLine();
+                StringBuilder outSb = new StringBuilder();
+                p.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) {
+                    if (e.Data != null) outSb.AppendLine(e.Data);
+                };
+                p.BeginOutputReadLine();
+                if (!p.WaitForExit(restartOnApply ? 60000 : 12000))
+                {
+                    try { p.Kill(); } catch { }
+                }
+                else
+                {
+                    p.WaitForExit();
+                }
+                stdout = outSb.ToString();
             }
 
             string trimmed = (stdout ?? "").Trim();
@@ -1321,27 +1458,10 @@ public class ChurchBridgeServer
 
                 if (restartOnApply && trimmed.Contains("\"applied\":true"))
                 {
-                    string bridgePath = Path.Combine(Path.Combine(_appDir, "tools"), "local-bridge.ps1");
-                    string appDirCopy = _appDir;
-                    int portCopy = _port;
+                    _restartAfterStop = true;
                     ThreadPool.QueueUserWorkItem(delegate {
                         Thread.Sleep(250);
                         RequestStop();
-                        Thread.Sleep(350);
-                        try
-                        {
-                            ProcessStartInfo relaunch = new ProcessStartInfo();
-                            relaunch.FileName = psExe;
-                            relaunch.Arguments = string.Format(
-                                "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{0}\" -AppDir \"{1}\" -Port {2}",
-                                bridgePath, appDirCopy, portCopy
-                            );
-                            relaunch.UseShellExecute = false;
-                            relaunch.CreateNoWindow = true;
-                            relaunch.WorkingDirectory = appDirCopy;
-                            Process.Start(relaunch);
-                        }
-                        catch { }
                     });
                 }
                 return;
@@ -1458,30 +1578,33 @@ public class ChurchBridgeServer
         stream.Flush();
     }
 
-    private static bool ReadHttpRequest(NetworkStream stream, out string method, out string path, out Dictionary<string, string> headers, out byte[] body)
+    private static bool ReadHttpRequest(NetworkStream stream, out string method, out string path, out Dictionary<string, string> headers, out byte[] body, out bool payloadTooLarge)
     {
         method = "";
         path = "/";
         headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         body = new byte[0];
+        payloadTooLarge = false;
 
-        MemoryStream headerBuf = new MemoryStream();
-        byte[] one = new byte[1];
-        int matchState = 0;
-        while (headerBuf.Length < 65536)
+        string headerText;
+        using (MemoryStream headerBuf = new MemoryStream())
         {
-            int n = stream.Read(one, 0, 1);
-            if (n <= 0) return false;
-            byte b = one[0];
-            headerBuf.WriteByte(b);
-            if ((matchState == 0 || matchState == 2) && b == 13) matchState++;
-            else if ((matchState == 1 || matchState == 3) && b == 10) matchState++;
-            else matchState = (b == 13) ? 1 : 0;
-            if (matchState == 4) break;
+            byte[] one = new byte[1];
+            int matchState = 0;
+            while (headerBuf.Length < 65536)
+            {
+                int n = stream.Read(one, 0, 1);
+                if (n <= 0) return false;
+                byte b = one[0];
+                headerBuf.WriteByte(b);
+                if ((matchState == 0 || matchState == 2) && b == 13) matchState++;
+                else if ((matchState == 1 || matchState == 3) && b == 10) matchState++;
+                else matchState = (b == 13) ? 1 : 0;
+                if (matchState == 4) break;
+            }
+            if (matchState != 4) return false;
+            headerText = Encoding.ASCII.GetString(headerBuf.ToArray());
         }
-        if (matchState != 4) return false;
-
-        string headerText = Encoding.ASCII.GetString(headerBuf.ToArray());
         string[] lines = headerText.Split(new string[] { "\r\n" }, StringSplitOptions.None);
         if (lines.Length == 0) return false;
 
@@ -1503,19 +1626,27 @@ public class ChurchBridgeServer
             }
         }
 
-        int contentLen = 0;
+        long contentLen = 0;
         if (headers.ContainsKey("Content-Length"))
         {
-            int.TryParse(headers["Content-Length"], out contentLen);
+            long.TryParse(headers["Content-Length"], out contentLen);
         }
 
-        if (contentLen > 0 && contentLen <= 64 * 1024 * 1024)
+        const long maxBodyBytes = 128L * 1024 * 1024;
+        if (contentLen > maxBodyBytes)
         {
-            body = new byte[contentLen];
+            payloadTooLarge = true;
+            return true;
+        }
+
+        if (contentLen > 0)
+        {
+            int lenInt = (int)contentLen;
+            body = new byte[lenInt];
             int offset = 0;
-            while (offset < contentLen)
+            while (offset < lenInt)
             {
-                int r = stream.Read(body, offset, contentLen - offset);
+                int r = stream.Read(body, offset, lenInt - offset);
                 if (r <= 0) break;
                 offset += r;
             }

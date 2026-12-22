@@ -29,8 +29,11 @@ $requiredFiles = @(
   'screen.html',
   'assets\app-icon.ico',
   'assets\app-icon.png',
+  'assets\fonts\Paperlogy-8ExtraBold.woff2',
   'js\app.js',
-  'data\hymns_new_645.js'
+  'js\sheet-remaster.js',
+  'data\hymns_new_645.js',
+  'data\worship_backgrounds.js'
 )
 $missing = @()
 foreach ($rel in $requiredFiles) {
@@ -142,11 +145,12 @@ if ($chosenMode -eq 'Copy') {
 }
 
 # 교회 PC 설치 경로에 실수로 개발 원본 마커(.dev-source)가 복사되어 있지 않도록 안전 정리
-if ($chosenMode -eq 'Copy' -and -not $source.Equals($targetDir, [System.StringComparison]::OrdinalIgnoreCase)) {
-  $copiedDevMarker = Join-Path $targetDir '.dev-source'
-  if (Test-Path -LiteralPath $copiedDevMarker) {
-    Remove-Item -LiteralPath $copiedDevMarker -Force -ErrorAction SilentlyContinue
-  }
+# (개발 노트북 자체의 .git 저장소 폴더는 보호하고, .git 없는 교회 PC 설치본에서만 자동 정리!)
+$targetDevMarker = Join-Path $targetDir '.dev-source'
+$targetHasGit = Test-Path -LiteralPath (Join-Path $targetDir '.git')
+if ((Test-Path -LiteralPath $targetDevMarker) -and (($chosenMode -eq 'Copy' -and -not $source.Equals($targetDir, [System.StringComparison]::OrdinalIgnoreCase)) -or (-not $targetHasGit))) {
+  Remove-Item -LiteralPath $targetDevMarker -Force -ErrorAction SilentlyContinue
+  Write-Host '  [안내] 교회 PC 자동 업데이트 활성화를 위해 개발 마커(.dev-source)를 정리했습니다.' -ForegroundColor Cyan
 }
 
 # 4. 인터넷/카톡/USB 다운로드 차단 표시(Zone.Identifier) 안전 해제
@@ -154,7 +158,7 @@ Write-Host ''
 Write-Host '실행 보안 차단(SmartScreen 표시)을 정리하는 중...' -ForegroundColor Gray
 try {
   Get-ChildItem -LiteralPath $targetDir -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
-  foreach ($sub in @('tools', 'js', 'css', 'assets', 'assets\fonts', 'data')) {
+  foreach ($sub in @('tools', 'js', 'css', 'assets', 'assets\fonts', 'assets\backgrounds', 'data')) {
     $subPath = Join-Path $targetDir $sub
     if (Test-Path -LiteralPath $subPath) {
       Get-ChildItem -LiteralPath $subPath -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue

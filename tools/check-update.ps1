@@ -237,7 +237,21 @@ if ($token) {
   $authHeaders['Authorization'] = "Bearer $token"
 }
 
-# 2. 원격 version.json 조회 (오프라인/지연 시 2~3초 내 빠른 스킵)
+# 2. 원격 version.json 조회 (오프라인/지연 시 즉시 또는 2~3초 내 빠른 스킵)
+$netAvailable = $true
+try { $netAvailable = [System.Net.NetworkInformation.NetworkInterface]::GetIsNetworkAvailable() } catch {}
+if (-not $netAvailable) {
+  Emit-JsonResult @{
+    ok = $false
+    offline = $true
+    updateAvailable = $false
+    localVersion = $localVersion
+    localBuild = $localBuild
+    error = '네트워크에 연결되어 있지 않습니다.'
+  }
+  exit 0
+}
+
 $remoteText = ''
 $ticks = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 $fetchErrors = New-Object System.Collections.Generic.List[string]
@@ -509,7 +523,7 @@ try {
   # SmartScreen 차단 표시 해제
   try {
     Get-ChildItem -LiteralPath $root -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
-    foreach ($sub in @('tools', 'js', 'css', 'assets', 'assets\fonts', 'data')) {
+    foreach ($sub in @('tools', 'js', 'css', 'assets', 'assets\fonts', 'assets\backgrounds', 'data')) {
       $sp = Join-Path $root $sub
       if (Test-Path -LiteralPath $sp) {
         Get-ChildItem -LiteralPath $sp -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue

@@ -24,7 +24,7 @@ if (Test-Path -LiteralPath $updaterScript) {
   } catch {}
 }
 
-$expectedBridgeVersion = 3
+$expectedBridgeVersion = 4
 
 function Test-BridgeAlive([int]$checkPort, [string]$expectedRoot) {
   try {

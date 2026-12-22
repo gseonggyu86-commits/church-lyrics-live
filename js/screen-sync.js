@@ -110,6 +110,7 @@
 
         window.addEventListener('beforeunload', () => {
           try {
+            if (this._sse) this._sse.close();
             if (navigator.sendBeacon) {
               navigator.sendBeacon('/api/console-bye', '');
             }
@@ -277,7 +278,7 @@
     }
 
     send(payload, remember = true) {
-      const msg = Object.assign({ __churchSync: true, sentAt: Date.now() }, payload);
+      const msg = Object.assign({}, payload, { __churchSync: true, sentAt: Date.now() });
       if (remember && msg.type === 'RENDER_SLIDE') {
         this.lastPayload = msg;
       }
@@ -368,6 +369,9 @@
       }
 
       window.addEventListener('beforeunload', () => {
+        try {
+          if (this._sse) this._sse.close();
+        } catch (_) {}
         this.reply({ type: 'SCREEN_BYE' });
       });
 

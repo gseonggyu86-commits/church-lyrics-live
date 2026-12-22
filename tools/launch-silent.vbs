@@ -1,4 +1,4 @@
-' 주찬양 자막 송출기 - 검은 창 깜빡임 없는 무설치 사일런트 런처
+' Church Lyrics Live - Silent Launcher (no console flash)
 Option Explicit
 Dim fso, shell, toolsDir, appDir, psScript, cmd
 Set fso = CreateObject("Scripting.FileSystemObject")
