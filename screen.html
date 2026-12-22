@@ -474,7 +474,16 @@
         }
       }
 
-      // FHD / QHD / 4K 및 가로·세로 비율에 맞춰 선명하고 넘치지 않는 기본 글자 크기 자동 계산
+      function getNativeScreenCanvasSize() {
+        const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+        const vw = Math.max(320, window.innerWidth || 1920);
+        const vh = Math.max(240, window.innerHeight || 1080);
+        const w = Math.max(800, Math.min(2560, Math.round(vw * dpr)));
+        const h = Math.max(600, Math.min(1440, Math.round(vh * dpr)));
+        return { w, h };
+      }
+
+      // 4:3(1024×768) · HD · FHD · QHD · 4K 비율에 맞춰 선명하고 넘치지 않는 기본 글자 크기 자동 계산
       function calcOptimalBaseSize(lines, mode) {
         const count = Math.max(1, lines.length);
         const maxChars = lines.reduce((m, s) => Math.max(m, s.trim().length), 0);
@@ -491,8 +500,10 @@
 
         const widthScale = window.innerWidth / 1600;
         const heightScale = window.innerHeight / 900;
-        const viewportRatio = Math.max(0.65, Math.min(2.4, Math.min(widthScale, heightScale)));
-        return Math.round(Math.max(30, Math.min(180, px * viewportRatio)));
+        const is43 = (window.innerWidth / Math.max(1, window.innerHeight)) < 1.55;
+        const effWidthScale = is43 ? widthScale * 1.12 : widthScale;
+        const viewportRatio = Math.max(is43 ? 0.72 : 0.65, Math.min(2.4, Math.min(effWidthScale, heightScale)));
+        return Math.round(Math.max(32, Math.min(180, px * viewportRatio)));
       }
 
       function buildSlideDOM(data) {
@@ -756,12 +767,17 @@
               if (isNight) artSlideCounter.classList.add('is-night');
             }
 
-            // 4) 4K 실시간 리마스터 캔버스 렌더링 (글꼴·외곽선·글자크기·부드러운 전환 모두 실시간 연동!)
+            // 4) 물리 해상도 1:1 직결 초선명 리마스터 캔버스 렌더링 (4:3 1024×768 · FHD · 4K 축소 뭉개짐 0%!)
+            const nativeSz = getNativeScreenCanvasSize();
+            if (sheetRemasterCanvas.width !== nativeSz.w || sheetRemasterCanvas.height !== nativeSz.h) {
+              sheetRemasterCanvas.width = nativeSz.w;
+              sheetRemasterCanvas.height = nativeSz.h;
+            }
             imageStage.classList.add('active', 'sheet-remaster-active');
             imageStage.classList.remove('sheet-mode-dark', 'sheet-mode-warm', 'no-header-pad');
             slideImageEl.classList.remove('dark-sheet-img');
 
-            const sheetFadeKey = data.slideImage + '|' + (data.slideIndex || 0);
+            const sheetFadeKey = data.slideImage + '|' + (data.slideIndex || 0) + '|' + nativeSz.w + 'x' + nativeSz.h;
             const shouldFadeSheet = currentSettings.fadeEnabled !== false && sheetFadeKey !== currentRenderKey;
             currentRenderKey = sheetFadeKey;
             if (shouldFadeSheet) {
@@ -778,7 +794,9 @@
               fontFamily: currentSettings.fontFamily || 'sans',
               fontScale: currentSettings.fontScale || 1.0,
               textOutline: currentSettings.textOutline || 'normal',
-              showHeaderSpace: showHeaderAny
+              showHeaderSpace: showHeaderAny,
+              targetWidth: nativeSz.w,
+              targetHeight: nativeSz.h
             }).then((res) => {
               if (mySeq !== screenRenderSeq) return;
               if (res && res.cancelled) return;

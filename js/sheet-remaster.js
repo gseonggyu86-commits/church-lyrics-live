@@ -8,9 +8,21 @@
 (function () {
   'use strict';
 
-  const CW = 1920;
-  const CH = 1080;
+  const DEFAULT_CW = 1920;
+  const DEFAULT_CH = 1080;
   const BUILTIN_SHEET_RE = /(^|\/)sheets\/\d{3}\/\d+\.webp(\?|$)/i;
+
+  function resolveCanvasDims(opts) {
+    const rawW = Number(opts && opts.targetWidth);
+    const rawH = Number(opts && opts.targetHeight);
+    if (Number.isFinite(rawW) && Number.isFinite(rawH) && rawW >= 640 && rawH >= 480) {
+      return {
+        cw: Math.max(800, Math.min(2560, Math.round(rawW))),
+        ch: Math.max(600, Math.min(1440, Math.round(rawH)))
+      };
+    }
+    return { cw: DEFAULT_CW, ch: DEFAULT_CH };
+  }
 
   const imgCache = new Map();
   const analysisCache = new Map();
@@ -616,11 +628,12 @@
   }
 
   /**
-   * 2) 1080p 목적지 해상도 직결 초선명 오선지·음표 렌더러:
-   *    - 순수 5선지 가로선: 2.5배 확대해도 두껍게 뭉개지지 않고 ~2.3px 섬세하고 가느다란 헤어라인(56%)으로 유지
-   *    - 음표 머리·기둥·높은음자리표·조표·꼬리·박자표: 비균일 워프로 큼직하고 둥글게 확대 + S-커브 벡터급 선명도(95%)
+   * 2) 목적지 해상도 직결 초선명 오선지·음표 렌더러:
+   *    - 4:3(1024×768)·HD·FHD·QHD 어떤 스크린에서도 물리 픽셀 1:1 직결 렌더링 (축소 뭉개짐 0%)
+   *    - 5선지 가로선: 프로젝터에서도 끊김 없이 또렷한 균일 헤어라인 (음표와 명확한 위계)
+   *    - 음표 머리·기둥·높은음자리표·조표·꼬리·박자표: 비균일 워프 + 고대비 S-커브 벡터급 선명도
    */
-  function buildWarpedHighResStaffCanvas(info, sys, cropX0, warp, dstH, staffScaleY, isNight) {
+  function buildWarpedHighResStaffCanvas(info, sys, cropX0, warp, dstH, staffScaleY, isNight, isProjectorRes) {
     const W = info.W;
     const H = info.H;
     const gray = info.gray;
@@ -636,7 +649,7 @@
     const out = bCtx.createImageData(drawW, dstH);
     const od = out.data;
 
-    // 1080p 기준 각 dy행이 어느 5선([ry0, ry1, center])에 속하는지 사전 계산 (2px·3px 선 모두 완벽 대응)
+    // 목적지 해상도 기준 각 dy행이 어느 5선([ry0, ry1, center])에 속하는지 사전 계산
     const rowLineIdx = new Int8Array(dstH);
     const rowPxDist = new Float32Array(dstH);
     const rowSrcY = new Float32Array(dstH);
@@ -661,6 +674,14 @@
       rowPxDist[dy] = bestD * staffScaleY;
     }
 
+    const lineCoreHalf = isProjectorRes ? 0.88 : 0.72;
+    const lineEdgeMax = isProjectorRes ? 1.72 : 1.58;
+    const lineEdgeSpan = Math.max(0.25, lineEdgeMax - lineCoreHalf);
+    const staffAlphaMax = isNight
+      ? (isProjectorRes ? 0.60 : 0.44)
+      : (isProjectorRes ? 0.78 : 0.64);
+    const noteAlphaMax = isNight ? 0.96 : 0.99;
+
     for (let dy = 0; dy < dstH; dy++) {
       const sy = rowSrcY[dy];
       const lIdx = rowLineIdx[dy];
@@ -671,12 +692,12 @@
       for (let dx = 0; dx < drawW; dx++) {
         const sx = cropX0 + srcXOfDstX[dx];
         const luma = sampleGrayBilinear(gray, W, H, sx, sy);
-        if (luma >= 230) continue;
+        if (luma >= 232) continue;
 
         let isPureStaffLine = false;
         if (nearLine) {
-          // 각 5선의 상·하단 바깥 1.22px 지점이 양쪽 모두 밝을 때만 균일한 2.2px 헤어라인 보정
-          // -> 5개 가로선 전부 끊김 없이 균일하게 섬세하며, 음표·2분음표·조표가 닿는 곳은 100% 진하게 보존!
+          // 각 5선의 상·하단 바깥 1.22px 지점이 양쪽 모두 밝을 때만 균일한 헤어라인 보정
+          // -> 5개 가로선 전부 끊김 없이 또렷하며, 음표·2분음표·조표가 닿는 곳은 100% 진하게 보존!
           const a1 = sampleGrayBilinear(gray, W, H, sx, nearLine[0] - 1.22);
           const b1 = sampleGrayBilinear(gray, W, H, sx, nearLine[1] + 1.22);
           if (a1 > 185 && b1 > 185) {
@@ -686,31 +707,30 @@
 
         const op = rowOffset + dx * 4;
         if (isPureStaffLine) {
-          // 5선지 가로선: 2.2px 섬세하고 가벼운 헤어라인 (음표보다 분명하게 연함)
-          if (pxDistFromLine >= 1.55) continue;
-          const profile = pxDistFromLine <= 0.65
+          // 5선지 가로선: 빔프로젝터에서도 끊기지 않는 균일·또렷한 헤어라인
+          if (pxDistFromLine >= lineEdgeMax) continue;
+          const profile = pxDistFromLine <= lineCoreHalf
             ? 1.0
-            : Math.max(0, 1 - (pxDistFromLine - 0.65) / 0.90);
+            : Math.max(0, 1 - (pxDistFromLine - lineCoreHalf) / lineEdgeSpan);
           const centerLuma = sampleGrayBilinear(gray, W, H, sx, nearLine[2]);
-          const srcPres = Math.max(0, Math.min(1, (230 - centerLuma) / 92));
-          // 야간 화보: 5선지는 은은한 따뜻한 골드 실선(0.27)으로 한 톤 낮춰 순백 가사와 눈부심·어지러움 방지
-          const alpha = profile * srcPres * (isNight ? 0.27 : 0.52);
+          const srcPres = Math.max(0, Math.min(1, (232 - centerLuma) / 86));
+          const alpha = profile * srcPres * staffAlphaMax;
           if (alpha < 0.02) continue;
 
           if (!isNight) {
-            od[op] = 46;
-            od[op + 1] = 52;
-            od[op + 2] = 64;
+            od[op] = 30;
+            od[op + 1] = 36;
+            od[op + 2] = 50;
           } else {
-            od[op] = 212;
-            od[op + 1] = 192;
-            od[op + 2] = 152;
+            od[op] = 232;
+            od[op + 1] = 214;
+            od[op + 2] = 174;
           }
           od[op + 3] = Math.round(alpha * 255);
         } else {
           // 음표 머리·기둥·높은음자리표·조표·꼬리·박자표·마디선:
-          // 1) 원본 악보의 채워진 음표 머리(4·8·16분음표) 내부에 들어있는 회색 광택 "물방울 공간"(luma 95~216)을
-          //    주변 4방향 어두운 잉크 폐쇄 검사로 정확히 식별해 100% 말끔히 채움 (진짜 2분음표 속 빈 공간 luma 233~253은 보존!)
+          // 1) 원본 악보의 채워진 음표 머리(4·8·16분음표) 내부 회색 광택 "물방울 공간"(luma 92~216)을
+          //    주변 4방향 어두운 잉크 폐쇄 검사로 정확히 식별해 100% 말끔히 채움 (진짜 2분음표 속 빈 공간은 보존!)
           let isEnclosedDroplet = false;
           if (luma >= 92 && luma <= 216) {
             const ix = Math.max(0, Math.min(W - 1, Math.round(sx)));
@@ -752,24 +772,24 @@
             crisp = 1.0;
           } else {
             const t = isNight
-              ? Math.max(0, Math.min(1, (206 - luma) / 96))
-              : Math.max(0, Math.min(1, (214 - luma) / 104));
+              ? Math.max(0, Math.min(1, (216 - luma) / 86))
+              : Math.max(0, Math.min(1, (222 - luma) / 88));
             const smooth = t * t * (3 - 2 * t);
-            crisp = t * 0.25 + smooth * 0.75;
+            crisp = t * 0.15 + smooth * 0.85;
           }
 
-          const alpha = Math.min(1, crisp * (isNight ? 0.80 : 0.95));
+          const alpha = Math.min(1, crisp * noteAlphaMax);
           if (alpha < 0.02) continue;
 
-          // 물방울 광택(sheen) 제거 → 밝은/어두운 화보 모두 깔끔하게 완전히 채워진 단색 음표
+          // 고대비 단색 음표 (빔프로젝터에서도 가장자리가 칼같이 또렷함)
           if (!isNight) {
-            od[op] = 16;
-            od[op + 1] = 22;
-            od[op + 2] = 35;
+            od[op] = 8;
+            od[op + 1] = 13;
+            od[op + 2] = 24;
           } else {
-            od[op] = 232;
-            od[op + 1] = 210;
-            od[op + 2] = 162;
+            od[op] = 252;
+            od[op + 1] = 242;
+            od[op + 2] = 214;
           }
           od[op + 3] = Math.round(alpha * 255);
         }
@@ -830,7 +850,7 @@
    * 어절(단어) 자간 응집 알고리즘:
    * 음표 위치에서 과도하게 벗어나지 않으면서 같은 단어 글자들은 자연스럽게 묶고, 단어 사이는 띄어쓰기 확보
    */
-  function computeCohesiveWordXs(noteXs, rawLine, glyphW, minAllowedX, maxAllowedX) {
+  function computeCohesiveWordXs(noteXs, rawLine, glyphW, minAllowedX, maxAllowedX, maxDeltaPx) {
     const words = rawLine.trim().split(/\s+/).filter(Boolean);
     const wordGroups = [];
     let cursor = 0;
@@ -847,6 +867,7 @@
 
     const out = noteXs.slice();
     const idealStep = glyphW * 0.94;
+    const limDelta = Math.max(24, Number(maxDeltaPx) || 56);
 
     for (const grp of wordGroups) {
       if (grp.length <= 1) continue;
@@ -856,7 +877,7 @@
         const idx = grp[j];
         const tightX = origCenter - span / 2 + j * idealStep;
         const blended = noteXs[idx] * 0.30 + tightX * 0.70;
-        const delta = Math.max(-56, Math.min(56, blended - noteXs[idx]));
+        const delta = Math.max(-limDelta, Math.min(limDelta, blended - noteXs[idx]));
         out[idx] = noteXs[idx] + delta;
       }
     }
@@ -890,8 +911,9 @@
     return out;
   }
 
-  function drawHeroSyllable(ctx, ch, cx, baselineY, fontCss, condenseX, isNight, textOutline) {
+  function drawHeroSyllable(ctx, ch, cx, baselineY, fontCss, condenseX, isNight, textOutline, scaleY) {
     const outlineMode = ['normal', 'bold', 'none'].includes(textOutline) ? textOutline : 'normal';
+    const sy = Math.max(0.55, Number(scaleY) || 1.0);
     ctx.save();
     ctx.translate(cx, baselineY);
     ctx.scale(condenseX, 1.0);
@@ -903,19 +925,19 @@
 
     if (!isNight) {
       if (outlineMode === 'none') {
-        ctx.shadowColor = 'rgba(20, 12, 4, 0.28)';
-        ctx.shadowBlur = 10;
-        ctx.shadowOffsetX = 1.5;
-        ctx.shadowOffsetY = 3.5;
-        ctx.fillStyle = '#071122';
+        ctx.shadowColor = 'rgba(20, 12, 4, 0.32)';
+        ctx.shadowBlur = Math.max(2, 5 * sy);
+        ctx.shadowOffsetX = 1.0 * sy;
+        ctx.shadowOffsetY = 2.2 * sy;
+        ctx.fillStyle = '#050b18';
         ctx.fillText(ch, 0, 0);
       } else {
-        const outerW = outlineMode === 'bold' ? 17.5 : 12.5;
-        const innerW = outlineMode === 'bold' ? 15.0 : 10.5;
-        ctx.shadowColor = outlineMode === 'bold' ? 'rgba(20, 12, 4, 0.44)' : 'rgba(20, 12, 4, 0.36)';
-        ctx.shadowBlur = outlineMode === 'bold' ? 16 : 14;
-        ctx.shadowOffsetX = 2.0;
-        ctx.shadowOffsetY = 5.0;
+        const outerW = (outlineMode === 'bold' ? 15.5 : 11.2) * sy;
+        const innerW = (outlineMode === 'bold' ? 13.0 : 9.4) * sy;
+        ctx.shadowColor = outlineMode === 'bold' ? 'rgba(18, 10, 2, 0.44)' : 'rgba(18, 10, 2, 0.34)';
+        ctx.shadowBlur = Math.max(2, (outlineMode === 'bold' ? 6.5 : 5.0) * sy);
+        ctx.shadowOffsetX = 1.2 * sy;
+        ctx.shadowOffsetY = 2.6 * sy;
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = outerW;
         ctx.strokeText(ch, 0, 0);
@@ -925,24 +947,24 @@
         ctx.lineWidth = innerW;
         ctx.strokeText(ch, 0, 0);
 
-        ctx.fillStyle = '#071122';
+        ctx.fillStyle = '#040a16';
         ctx.fillText(ch, 0, 0);
       }
     } else {
       if (outlineMode === 'none') {
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
-        ctx.shadowBlur = 10;
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+        ctx.shadowBlur = Math.max(2, 5.5 * sy);
         ctx.shadowOffsetX = 0;
-        ctx.shadowOffsetY = 3;
+        ctx.shadowOffsetY = 2.2 * sy;
         ctx.fillStyle = '#ffffff';
         ctx.fillText(ch, 0, 0);
       } else {
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.88)';
-        ctx.shadowBlur = outlineMode === 'bold' ? 16 : 13;
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
+        ctx.shadowBlur = Math.max(2.5, (outlineMode === 'bold' ? 7.0 : 5.5) * sy);
         ctx.shadowOffsetX = 0;
-        ctx.shadowOffsetY = 4;
-        ctx.strokeStyle = 'rgba(4, 7, 16, 0.96)';
-        ctx.lineWidth = outlineMode === 'bold' ? 16.5 : 11.5;
+        ctx.shadowOffsetY = 2.5 * sy;
+        ctx.strokeStyle = 'rgba(2, 5, 12, 0.98)';
+        ctx.lineWidth = (outlineMode === 'bold' ? 15.5 : 11.0) * sy;
         ctx.strokeText(ch, 0, 0);
 
         ctx.shadowColor = 'transparent';
@@ -953,26 +975,28 @@
     ctx.restore();
   }
 
-  function drawGoldenVerseNum(ctx, numStr, cx, baselineY, isNight) {
+  function drawGoldenVerseNum(ctx, numStr, cx, baselineY, isNight, scaleY) {
+    const sy = Math.max(0.55, Number(scaleY) || 1.0);
+    const numPx = Math.round(92 * sy);
     ctx.save();
     ctx.translate(cx, baselineY);
     ctx.scale(0.84, 1.04);
-    ctx.font = '700 92px "Gowun Batang", Georgia, serif';
+    ctx.font = `700 ${numPx}px "Gowun Batang", Georgia, serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
     ctx.lineJoin = 'round';
     ctx.miterLimit = 2;
 
-    ctx.shadowColor = isNight ? 'rgba(0, 0, 0, 0.85)' : 'rgba(64, 30, 6, 0.38)';
-    ctx.shadowBlur = 11;
-    ctx.shadowOffsetX = 2;
-    ctx.shadowOffsetY = 4.5;
+    ctx.shadowColor = isNight ? 'rgba(0, 0, 0, 0.88)' : 'rgba(64, 30, 6, 0.40)';
+    ctx.shadowBlur = Math.max(2, 4.5 * sy);
+    ctx.shadowOffsetX = 1.2 * sy;
+    ctx.shadowOffsetY = 2.5 * sy;
     ctx.strokeStyle = isNight ? '#1c0f04' : '#4a2106';
-    ctx.lineWidth = 9.5;
+    ctx.lineWidth = Math.max(4, 9.0 * sy);
     ctx.strokeText(numStr, 0, 0);
 
     ctx.shadowColor = 'transparent';
-    const grad = ctx.createLinearGradient(0, -86, 0, 6);
+    const grad = ctx.createLinearGradient(0, -86 * sy, 0, 6 * sy);
     grad.addColorStop(0.0, '#fff7c2');
     grad.addColorStop(0.42, '#fbbf24');
     grad.addColorStop(0.82, '#d97706');
@@ -996,14 +1020,18 @@
   }
 
   function makeCacheKey(opts) {
+    const { cw, ch } = resolveCanvasDims(opts);
     const safeFontScale = Math.max(0.7, Math.min(1.5, Number(opts.fontScale) || 1.0));
     const sheetLyricMul = Math.round((1 + (safeFontScale - 1) * 0.38) * 100) / 100;
     const outlineMode = ['normal', 'bold', 'none'].includes(opts.textOutline) ? opts.textOutline : 'normal';
     return {
+      cw,
+      ch,
       safeFontScale,
       sheetLyricMul,
       outlineMode,
       key: [
+        `${cw}x${ch}`,
         opts.slideImage || '',
         opts.lyrics || '',
         opts.sectionName || '',
@@ -1018,7 +1046,7 @@
   }
 
   /**
-   * 1920×1080 마스터 오프스크린 캔버스에 리마스터 결과 생성 후 캐시
+   * 대상 스크린 물리 해상도(1024×768 4:3 · 1920×1080 FHD · QHD) 직결 마스터 캔버스 생성 후 캐시
    */
   async function renderToMasterCanvas(opts) {
     const {
@@ -1031,7 +1059,12 @@
       showHeaderSpace = true
     } = opts;
 
-    const { sheetLyricMul, outlineMode, key: cacheKey } = makeCacheKey(opts);
+    const { cw, ch, sheetLyricMul, outlineMode, key: cacheKey } = makeCacheKey(opts);
+    const scaleX = cw / DEFAULT_CW;
+    const scaleY = ch / DEFAULT_CH;
+    const aspect = cw / Math.max(1, ch);
+    const isCompact43 = aspect < 1.55;
+    const isProjectorRes = ch <= 900;
 
     if (renderedCache.has(cacheKey)) {
       const hit = renderedCache.get(cacheKey);
@@ -1047,13 +1080,20 @@
 
     const info = analyzeSheetImage(img, slideImage);
     const outCanvas = document.createElement('canvas');
-    outCanvas.width = CW;
-    outCanvas.height = CH;
+    outCanvas.width = cw;
+    outCanvas.height = ch;
     const ctx = outCanvas.getContext('2d');
 
     if (!info.systems || info.systems.length === 0) {
-      // 극히 예외적인 악보 구조: 원본 이미지를 안전하게 전체 맞춤 출력
-      ctx.drawImage(img, 0, 0, CW, CH);
+      // 극히 예외적인 악보 구조: 원본 비율을 유지해 안전하게 출력
+      const imgAspect = (img.naturalWidth || 1440) / Math.max(1, img.naturalHeight || 810);
+      let dw = cw;
+      let dh = Math.round(cw / imgAspect);
+      if (dh > ch) {
+        dh = ch;
+        dw = Math.round(ch * imgAspect);
+      }
+      ctx.drawImage(img, Math.round((cw - dw) / 2), Math.round((ch - dh) / 2), dw, dh);
       lruSet(renderedCache, cacheKey, outCanvas, MAX_RENDER_CACHE, releaseCanvas);
       return outCanvas;
     }
@@ -1067,12 +1107,16 @@
     const verseDigit = extractVerseDigit(sectionName, lyrics);
 
     const systems = info.systems;
-    // 1단·2단 수직 중심: 상단 제목·늘임표·셋잇단음표·하단 십자가/성경책 모두 겹침 0% 여유 배치!
+    // 1단·2단 수직 중심: 4:3(1024×768) 및 16:9 모두 상단 제목·하단 화보와 겹침 0% 여유 배치!
     const systemCentersY = systems.length === 1
-      ? [CH * (isStagger ? 0.365 : 0.455)]
-      : (isStagger
-        ? [CH * (showHeaderSpace ? 0.218 : 0.192), CH * (showHeaderSpace ? 0.538 : 0.522)]
-        : [CH * (showHeaderSpace ? 0.232 : 0.200), CH * (showHeaderSpace ? 0.562 : 0.535)]);
+      ? [ch * (isStagger ? 0.365 : 0.455)]
+      : (isCompact43
+        ? (isStagger
+          ? [ch * (showHeaderSpace ? 0.228 : 0.195), ch * (showHeaderSpace ? 0.562 : 0.540)]
+          : [ch * (showHeaderSpace ? 0.238 : 0.205), ch * (showHeaderSpace ? 0.580 : 0.555)])
+        : (isStagger
+          ? [ch * (showHeaderSpace ? 0.218 : 0.192), ch * (showHeaderSpace ? 0.538 : 0.522)]
+          : [ch * (showHeaderSpace ? 0.232 : 0.200), ch * (showHeaderSpace ? 0.562 : 0.535)]));
 
     // 1차 사전 계획: 같은 슬라이드 내 1단과 2단의 음표 크기(glyphScale)를 100% 통일!
     const plans = systems.map((sys, si) => {
@@ -1128,24 +1172,24 @@
       }
       const cropW = cropX1 - cropX0 + 1;
 
-      // PPT급 큼직한 5선지 & 음표 높이 (114~122px)
+      // 목적지 세로 해상도에 비례한 큼직한 5선지 & 음표 높이 (4:3에서도 +33% 더 크고 1:1 선명!)
       const origLineSpan = sys.meta.lines.length >= 2
         ? (sys.meta.lines[sys.meta.lines.length - 1][2] - sys.meta.lines[0][2])
         : 45;
-      const targetFiveLineH = systems.length === 1 ? 122 : (isStagger ? 114 : 118);
+      const targetFiveLineH = (systems.length === 1 ? 122 : (isStagger ? 114 : 118)) * scaleY;
       const staffScaleY = targetFiveLineH / Math.max(30, origLineSpan);
 
       let glyphInfo = null;
-      let maxAllowedGlyphScale = 2.40;
-      const desiredGlyphScale = Math.min(2.42, staffScaleY * 0.94);
-      const maxDrawW = CW * (isStagger ? 0.912 : 0.925);
-      const minEmptyScale = 0.28;
+      const desiredGlyphScale = Math.min(2.42 * scaleY, staffScaleY * 0.94);
+      let maxAllowedGlyphScale = desiredGlyphScale;
+      const maxDrawW = cw * (isCompact43 ? 0.942 : (isStagger ? 0.912 : 0.925));
+      const minEmptyScale = Math.max(0.13, 0.28 * scaleX);
 
       if (info.canPixelEdit && info.gray) {
         glyphInfo = analyzeHorizontalGlyphWeights(info, sys, cropX0, cropX1);
         const availForGlyph = maxDrawW - glyphInfo.sumEmpty * minEmptyScale;
         if (glyphInfo.sumGlyph > 10) {
-          maxAllowedGlyphScale = Math.max(1.05, Math.min(desiredGlyphScale, availForGlyph / glyphInfo.sumGlyph));
+          maxAllowedGlyphScale = Math.max(0.75 * scaleY, Math.min(desiredGlyphScale, availForGlyph / glyphInfo.sumGlyph));
         } else {
           maxAllowedGlyphScale = desiredGlyphScale;
         }
@@ -1175,7 +1219,7 @@
     });
 
     // 같은 슬라이드의 1단·2단 음표 가로 배율을 동일하게 맞춰 악보 통일감 완성
-    const sharedGlyphScale = plans.reduce((acc, p) => Math.min(acc, p.maxAllowedGlyphScale), 2.42);
+    const sharedGlyphScale = plans.reduce((acc, p) => Math.min(acc, p.maxAllowedGlyphScale), 2.42 * scaleY);
 
     plans.forEach((plan) => {
       const {
@@ -1203,13 +1247,13 @@
 
       if (info.canPixelEdit && glyphInfo) {
         const gScale = sharedGlyphScale;
-        // 1단·2단 계단 구도: 짧은/여유 프레이즈는 자연스러운 간격으로 72~85%, 조밀한 프레이즈는 최대 91% 활용
-        const idealEmpty = !isStagger
+        const baseIdealEmpty = !isStagger
           ? 0.44
           : (nChars <= 9 ? 0.36 : (nChars <= 12 ? 0.34 : 0.31));
+        const idealEmpty = Math.max(minEmptyScale, baseIdealEmpty * scaleX);
         const maxEmptyFit = (maxDrawW - glyphInfo.sumGlyph * gScale) / Math.max(1, glyphInfo.sumEmpty);
         let eScale = Math.max(minEmptyScale, Math.min(idealEmpty, maxEmptyFit));
-        const minDrawW = CW * (isStagger ? 0.58 : 0.72);
+        const minDrawW = cw * (isCompact43 ? (isStagger ? 0.74 : 0.82) : (isStagger ? 0.58 : 0.72));
         const naturalW = glyphInfo.sumGlyph * gScale + glyphInfo.sumEmpty * eScale;
         if (naturalW < minDrawW && glyphInfo.sumEmpty > 10) {
           eScale = Math.min(gScale, (minDrawW - glyphInfo.sumGlyph * gScale) / glyphInfo.sumEmpty);
@@ -1217,19 +1261,21 @@
         warp = buildWarpLookup(glyphInfo.weights, glyphInfo.sumGlyph, glyphInfo.sumEmpty, gScale, eScale);
         drawW = warp.drawW;
       } else {
-        const targetWFrac = !isStagger ? 0.90 : (nChars <= 10 ? 0.76 : 0.88);
-        drawW = Math.round(CW * targetWFrac);
+        const targetWFrac = isCompact43
+          ? (!isStagger ? 0.93 : (nChars <= 10 ? 0.84 : 0.92))
+          : (!isStagger ? 0.90 : (nChars <= 10 ? 0.76 : 0.88));
+        drawW = Math.round(cw * targetWFrac);
       }
 
       const uniformScaleX = drawW / cropW;
 
       let dstX;
       if (!isStagger || systems.length === 1) {
-        dstX = Math.round((CW - drawW) / 2);
+        dstX = Math.round((cw - drawW) / 2);
       } else if (si === 0) {
-        dstX = Math.round(CW * 0.044);
+        dstX = Math.round(cw * (isCompact43 ? 0.028 : 0.044));
       } else {
-        dstX = Math.round(Math.max(CW * 0.048, CW * 0.956 - drawW));
+        dstX = Math.round(Math.max(cw * (isCompact43 ? 0.030 : 0.048), cw * (isCompact43 ? 0.972 : 0.956) - drawW));
       }
 
       const mapSrcToDst = (absSrcX) => {
@@ -1241,24 +1287,24 @@
         return dstX + dx;
       };
 
-      const targetCenterY = systemCentersY[si] || (CH * (0.218 + si * 0.320));
+      const targetCenterY = systemCentersY[si] || (ch * (0.22 + si * 0.33));
       const sH = sys.staffY1 - sys.staffY0 + 1;
       const dstH = Math.max(1, Math.round(sH * staffScaleY));
       const dstY = Math.round(targetCenterY - (sys.lineCenterY - sys.staffY0) * staffScaleY);
 
-      // 1) 오선지·음표 그리기 (1080p 초선명 1:1 합성)
+      // 1) 오선지·음표 그리기 (목적지 물리 해상도 1:1 초선명 합성)
       ctx.save();
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
       if (info.canPixelEdit && warp) {
-        const noteCanvas = buildWarpedHighResStaffCanvas(info, sys, cropX0, warp, dstH, staffScaleY, isNight);
+        const noteCanvas = buildWarpedHighResStaffCanvas(info, sys, cropX0, warp, dstH, staffScaleY, isNight, isProjectorRes);
         if (!isNight) {
-          ctx.shadowColor = 'rgba(255, 255, 255, 0.72)';
-          ctx.shadowBlur = 1.8;
+          ctx.shadowColor = 'rgba(255, 255, 255, 0.82)';
+          ctx.shadowBlur = Math.max(0.8, 1.2 * scaleY);
         } else {
-          ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
-          ctx.shadowBlur = 4;
-          ctx.shadowOffsetY = 1.5;
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
+          ctx.shadowBlur = Math.max(1.5, 2.4 * scaleY);
+          ctx.shadowOffsetY = Math.max(1.0, 1.4 * scaleY);
         }
         ctx.drawImage(noteCanvas, dstX, dstY);
         releaseCanvas(noteCanvas);
@@ -1271,8 +1317,8 @@
         const botPy = Math.round(dstY + (sys.meta.lines[sys.meta.lines.length - 1][2] - sys.staffY0) * staffScaleY);
         const bx = Math.round(dstX + drawW) - 2;
         ctx.shadowColor = 'transparent';
-        ctx.strokeStyle = isNight ? 'rgba(224, 200, 154, 0.58)' : 'rgba(26, 32, 44, 0.78)';
-        ctx.lineWidth = 3.0;
+        ctx.strokeStyle = isNight ? 'rgba(232, 214, 174, 0.72)' : 'rgba(20, 26, 38, 0.86)';
+        ctx.lineWidth = Math.max(2.0, 3.0 * scaleY);
         ctx.beginPath();
         ctx.moveTo(bx, topPy);
         ctx.lineTo(bx, botPy);
@@ -1280,18 +1326,15 @@
       }
       ctx.restore();
 
-      // 2) 가사 그리기 (4K 페이퍼로지/고운바탕 장체 벡터 또는 음표정렬 안전 폴백)
+      // 2) 가사 그리기 (1:1 물리 해상도 벡터 또는 음표정렬 안전 폴백)
       const staffBottomPx = dstY + dstH;
       const lyricBaselineY = Math.max(
-        targetCenterY + (isStagger ? 166 : 174),
-        staffBottomPx + (isStagger ? 78 : 84)
+        targetCenterY + (isStagger ? 166 : 174) * scaleY,
+        staffBottomPx + (isStagger ? 76 : 82) * scaleY
       );
 
       if (exactVectorMatch) {
-        // ★ 절 시작 번호("1.") 보정:
-        //    원본 찬송가 악보는 "1.나"를 한 덩어리로 첫 음표 아래에 중앙 정렬해 첫 글자("나")가
-        //    평균 +20px 오른쪽으로 밀려 두 번째 글자("어")와 바짝 붙습니다.
-        //    번호 폭의 46%만큼 첫 음절 중심을 원래 음표 중앙으로 복원해 밀림·겹침을 완전히 해소합니다!
+        // ★ 절 시작 번호("1.") 보정: 첫 음절 중심을 원래 음표 중앙으로 복원해 밀림·겹침 완전 해소
         const noteXs = charBoxes.map((b, idx) => {
           let srcCenter = (b[0] + b[1]) / 2;
           if (hasVersePrefix && idx === 0 && boxes[0]) {
@@ -1315,20 +1358,21 @@
         let baseSize = isSerif ? 92 : 96;
         if (nChars >= 16) baseSize -= 10;
         else if (nChars >= 14) baseSize -= 5;
-        baseSize = Math.round(baseSize * sheetLyricMul);
+        baseSize = Math.round(baseSize * scaleY * sheetLyricMul);
 
-        let condenseX = isSerif ? 0.82 : 0.80;
+        let condenseX = isSerif ? (isCompact43 ? 0.85 : 0.82) : (isCompact43 ? 0.83 : 0.80);
         const baseGlyphW = baseSize * condenseX;
         if (minPitch < baseGlyphW * 0.90) {
           condenseX = Math.max(0.56, (minPitch * 0.93) / baseSize);
         }
         const effectiveGlyphW = baseSize * condenseX;
 
+        const padLeft = Math.round(48 * scaleX);
         const minAllowedX = hasVersePrefix
-          ? Math.max(dstX + effectiveGlyphW * 0.58, 48 + effectiveGlyphW * 0.98)
+          ? Math.max(dstX + effectiveGlyphW * 0.58, padLeft + effectiveGlyphW * 0.98)
           : (dstX + effectiveGlyphW * 0.58);
         const maxAllowedX = dstX + drawW - effectiveGlyphW * 0.52;
-        const finalXs = computeCohesiveWordXs(noteXs, strippedLine, effectiveGlyphW, minAllowedX, maxAllowedX);
+        const finalXs = computeCohesiveWordXs(noteXs, strippedLine, effectiveGlyphW, minAllowedX, maxAllowedX, 56 * scaleX);
 
         // 황금 입체 절 번호 (1, 2, 3...) — 복원된 첫 음절 왼쪽 여백에 자연스럽게 배치
         if (hasVersePrefix) {
@@ -1337,14 +1381,14 @@
             const vb = boxes[0];
             const origVx = mapSrcToDst((vb[0] + vb[1]) / 2);
             const idealVx = finalXs[0] - effectiveGlyphW * 1.06;
-            const vCx = Math.max(46, Math.min(origVx - 8, idealVx));
-            drawGoldenVerseNum(ctx, digit, vCx, lyricBaselineY + 3, isNight);
+            const vCx = Math.max(Math.round(44 * scaleX), Math.min(origVx - 8 * scaleX, idealVx));
+            drawGoldenVerseNum(ctx, digit, vCx, lyricBaselineY + Math.round(3 * scaleY), isNight, scaleY);
           } else if (boxes[0]) {
             const vb = boxes[0];
             const lH = sys.lyricY1 - sys.lyricY0 + 1;
             const fbBand = buildRefinedBandCanvas(info, sys.lyricY0, sys.lyricY1, null, Math.max(0, vb[0] - 2), Math.min(info.W - 1, vb[1] + 2), isNight, true);
             const pxW = (vb[1] - vb[0] + 5) * uniformScaleX;
-            ctx.drawImage(fbBand, Math.max(24, finalXs[0] - effectiveGlyphW * 1.25 - pxW * 0.5), targetCenterY + 68, pxW, Math.min(96, lH * 1.65));
+            ctx.drawImage(fbBand, Math.max(Math.round(24 * scaleX), finalXs[0] - effectiveGlyphW * 1.25 - pxW * 0.5), targetCenterY + Math.round(68 * scaleY), pxW, Math.min(Math.round(96 * scaleY), lH * 1.65 * scaleY));
             releaseCanvas(fbBand);
           }
         }
@@ -1355,13 +1399,13 @@
 
         for (let k = 0; k < chars.length; k++) {
           if (finalXs[k] == null) continue;
-          drawHeroSyllable(ctx, chars[k], finalXs[k], lyricBaselineY, fontCss, condenseX, isNight, outlineMode);
+          drawHeroSyllable(ctx, chars[k], finalXs[k], lyricBaselineY, fontCss, condenseX, isNight, outlineMode, scaleY);
         }
       } else {
         // 안전 자동 폴백: 각 원본 음절 박스를 왜곡 없이 이동된 음표 중심 아래에 정밀 배치 + 절 번호 밀림·겹침 방지!
         const lH = sys.lyricY1 - sys.lyricY0 + 1;
-        const lyricDstH = Math.min(96, Math.round(lH * 1.65 * sheetLyricMul));
-        const lyricDstY = Math.max(targetCenterY + (isStagger ? 78 : 84), staffBottomPx + 4);
+        const lyricDstH = Math.min(Math.round(96 * scaleY), Math.round(lH * 1.65 * scaleY * sheetLyricMul));
+        const lyricDstY = Math.max(targetCenterY + Math.round((isStagger ? 78 : 84) * scaleY), staffBottomPx + Math.round(4 * scaleY));
         ctx.save();
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
@@ -1369,13 +1413,13 @@
           const fbCanvas = buildRefinedBandCanvas(info, sys.lyricY0, sys.lyricY1, null, cropX0, cropX1, isNight, true);
           if (!isNight) {
             ctx.shadowColor = 'rgba(255, 255, 255, 0.95)';
-            ctx.shadowBlur = 4;
+            ctx.shadowBlur = Math.max(1.5, 3 * scaleY);
           } else {
-            ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
-            ctx.shadowBlur = 6;
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
+            ctx.shadowBlur = Math.max(2, 4 * scaleY);
           }
           if (warp && boxes.length > 0) {
-            const boxScaleX = Math.min(1.32, Math.max(0.92, lyricDstH / Math.max(30, lH) * 0.76));
+            const boxScaleX = Math.min(1.32, Math.max(0.75, lyricDstH / Math.max(30, lH) * 0.78));
             const fbHasPrefix = (
               si === 0 &&
               boxes.length >= 2 &&
@@ -1399,13 +1443,13 @@
 
             // 인접 음절 겹침 방지 보정
             if (fbHasPrefix && items.length >= 2) {
-              const minPrefixGap = (items[0].outW + items[1].outW) / 2 + 8;
+              const minPrefixGap = (items[0].outW + items[1].outW) / 2 + Math.round(8 * scaleX);
               if (items[1].cx - items[0].cx < minPrefixGap) {
-                items[0].cx = Math.max(24 + items[0].outW / 2, items[1].cx - minPrefixGap);
+                items[0].cx = Math.max(Math.round(24 * scaleX) + items[0].outW / 2, items[1].cx - minPrefixGap);
               }
             }
             for (let k = 1; k < items.length; k++) {
-              const minDist = (items[k - 1].outW + items[k].outW) / 2 + 2;
+              const minDist = (items[k - 1].outW + items[k].outW) / 2 + Math.max(1, Math.round(2 * scaleX));
               if (items[k].cx - items[k - 1].cx < minDist) {
                 const push = (minDist - (items[k].cx - items[k - 1].cx)) / 2;
                 items[k - 1].cx -= push;
@@ -1446,6 +1490,17 @@
    */
   const canvasTokens = new WeakMap();
 
+  function blitMasterToTarget(targetCanvas, master) {
+    const dW = targetCanvas.width || master.width || DEFAULT_CW;
+    const dH = targetCanvas.height || master.height || DEFAULT_CH;
+    const tCtx = targetCanvas.getContext('2d');
+    tCtx.clearRect(0, 0, dW, dH);
+    const exactMatch = (master.width === dW && master.height === dH);
+    tCtx.imageSmoothingEnabled = !exactMatch;
+    if (!exactMatch) tCtx.imageSmoothingQuality = 'high';
+    tCtx.drawImage(master, 0, 0, master.width, master.height, 0, 0, dW, dH);
+  }
+
   /**
    * 캐시에 이미 완성본이 있으면 비동기 대기 없이 0ms 동기 그리기 (절 클릭 시 깜빡임 0%!)
    */
@@ -1456,13 +1511,7 @@
     const master = renderedCache.get(key);
     const token = (canvasTokens.get(targetCanvas) || 0) + 1;
     canvasTokens.set(targetCanvas, token);
-    const dW = targetCanvas.width || CW;
-    const dH = targetCanvas.height || CH;
-    const tCtx = targetCanvas.getContext('2d');
-    tCtx.clearRect(0, 0, dW, dH);
-    tCtx.imageSmoothingEnabled = true;
-    tCtx.imageSmoothingQuality = 'high';
-    tCtx.drawImage(master, 0, 0, CW, CH, 0, 0, dW, dH);
+    blitMasterToTarget(targetCanvas, master);
     const info = analysisCache.get(opts.slideImage);
     return { ok: true, cached: true, pixelEdited: Boolean(info && info.canPixelEdit) };
   }
@@ -1480,13 +1529,7 @@
       if (canvasTokens.get(targetCanvas) !== token) {
         return { ok: false, cancelled: true };
       }
-      const dW = targetCanvas.width || CW;
-      const dH = targetCanvas.height || CH;
-      const tCtx = targetCanvas.getContext('2d');
-      tCtx.clearRect(0, 0, dW, dH);
-      tCtx.imageSmoothingEnabled = true;
-      tCtx.imageSmoothingQuality = 'high';
-      tCtx.drawImage(master, 0, 0, CW, CH, 0, 0, dW, dH);
+      blitMasterToTarget(targetCanvas, master);
 
       const info = analysisCache.get(opts.slideImage);
       const result = { ok: true, pixelEdited: Boolean(info && info.canPixelEdit) };

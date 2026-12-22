@@ -5656,6 +5656,20 @@
         applySettingsChange({ sheetBrightness: parseFloat(e.target.value) }, false);
       });
     }
+    const btnProjectorPreset = document.getElementById('btnProjectorSharpPreset');
+    if (btnProjectorPreset) {
+      btnProjectorPreset.addEventListener('click', () => {
+        applySettingsChange({
+          fontFamily: 'sans',
+          textOutline: 'bold',
+          sheetLayout: 'center',
+          fontScale: 1.05,
+          sheetBrightness: 1.0,
+          showHeader: true
+        }, true);
+        showToast('📽️ 빔프로젝터 초선명 추천 설정 적용 (고딕 · 굵은 외곽선 · 중앙 크게 · 105%)');
+      });
+    }
     document.querySelectorAll('#fontChipRow .chip-btn').forEach((btn) => {
       btn.addEventListener('click', () => applySettingsChange({ fontFamily: btn.dataset.font }, true));
     });
