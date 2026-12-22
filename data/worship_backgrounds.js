@@ -1,6 +1,7 @@
 /**
- * 주찬양 자막 송출기 - 내장 예배 화보 배경 팩 ("하나님의 품 안 · 그리움 · 갈망")
- * - 1920×1080 고화질 WebP (7종 합계 ~412KB, 오프라인 완전 내장 & GitHub 자동 업데이트 호환)
+ * 주찬양 자막 송출기 - 내장 예배 화보 배경 팩 ("하나님의 품 · 예수 임마누엘 · 성탄")
+ * - 1920×1080 고화질 WebP 15종 (기존 9종 + 예수 임마누엘 밝은 톤 6종 · 합계 ~1.0MB, 오프라인 완전 내장 & GitHub 자동 업데이트 호환)
+ * - 최종수정 2026-12-22
  */
 window.CHURCH_WORSHIP_BACKGROUNDS = [
   {
@@ -65,5 +66,47 @@ window.CHURCH_WORSHIP_BACKGROUNDS = [
     subtitle: '성탄의 별빛과 구유',
     mode: 'night',
     src: 'assets/backgrounds/nativity_star.webp'
+  },
+  {
+    id: 'immanuel_walk',
+    name: '함께 걷는 길',
+    subtitle: '손잡고 걷는 주님의 동행',
+    mode: 'bright',
+    src: 'assets/backgrounds/immanuel_walk.webp'
+  },
+  {
+    id: 'immanuel_table',
+    name: '엠마오의 식탁',
+    subtitle: '떡과 두 잔, 함께 나누는 교제',
+    mode: 'bright',
+    src: 'assets/backgrounds/immanuel_table.webp'
+  },
+  {
+    id: 'immanuel_shepherd',
+    name: '선한 목자의 곁',
+    subtitle: '늘 곁에서 이끄시는 선한 목자',
+    mode: 'bright',
+    src: 'assets/backgrounds/immanuel_shepherd.webp'
+  },
+  {
+    id: 'immanuel_boat',
+    name: '평안의 배',
+    subtitle: '같은 배에 함께 타 계신 주님',
+    mode: 'bright',
+    src: 'assets/backgrounds/immanuel_boat.webp'
+  },
+  {
+    id: 'immanuel_snow_walk',
+    name: '눈길의 동행',
+    subtitle: '시린 겨울도 지금 함께 걷는 주님',
+    mode: 'bright',
+    src: 'assets/backgrounds/immanuel_snow_walk.webp'
+  },
+  {
+    id: 'immanuel_olive_light',
+    name: '성탄의 감람나무',
+    subtitle: '눈 내린 감람나무 위 평화의 빛',
+    mode: 'bright',
+    src: 'assets/backgrounds/immanuel_olive_light.webp'
   }
 ];
