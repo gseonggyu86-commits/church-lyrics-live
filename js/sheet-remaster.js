@@ -3,6 +3,7 @@
  * - 원본 sheets/001~645/*.webp (5,455장)을 무수정 보존하면서 송출 순간 실시간 4K 렌더링
  * - 3×3 국소 밀도 연속 보정: 오선지는 연하고 섬세하게, 음표는 또렷하고 진하게 (2분음표·조표 무결점)
  * - 1단 좌상단 → 2단 우측 대각선 계단 구도 + 스마트 어절 자간 응집 + 페이퍼로지 4K 장체 + 황금 입체 절 번호
+ * - 동시 렌더 병합(inFlightRenders) + 세대 안전 지연 해제(queueReleaseCanvas)로 폰트/설정 전환 시 0% 경합 보장
  * - 특수 슬라이드 및 file:// 환경에서도 깨짐 없는 자동 폴백 지원
  */
 (function () {
@@ -27,9 +28,11 @@
   const imgCache = new Map();
   const analysisCache = new Map();
   const renderedCache = new Map();
+  const inFlightRenders = new Map();
   const MAX_IMG_CACHE = 40;
   const MAX_ANALYSIS_CACHE = 36;
   const MAX_RENDER_CACHE = 24;
+  let cacheEpoch = 0;
 
   let offCanvas = null;
   let offCtx = null;
@@ -40,6 +43,36 @@
       c.width = 0;
       c.height = 0;
     } catch (_) {}
+  }
+
+  // 동시 대기 중인 마이크로태스크(blitMasterToTarget)가 모두 끝난 다음 매크로태스크에서 GPU 버퍼를 안전하게 해제
+  const queuedReleaseCanvases = new Set();
+  let releaseFlushTimer = null;
+
+  function isCanvasInRenderedCache(c) {
+    for (const val of renderedCache.values()) {
+      if (val === c) return true;
+    }
+    return false;
+  }
+
+  function flushQueuedCanvasReleases() {
+    releaseFlushTimer = null;
+    const list = Array.from(queuedReleaseCanvases);
+    queuedReleaseCanvases.clear();
+    list.forEach((c) => {
+      if (!isCanvasInRenderedCache(c)) {
+        releaseCanvas(c);
+      }
+    });
+  }
+
+  function queueReleaseCanvas(c) {
+    if (!c) return;
+    queuedReleaseCanvases.add(c);
+    if (!releaseFlushTimer) {
+      releaseFlushTimer = setTimeout(flushQueuedCanvasReleases, 0);
+    }
   }
 
   function getOffscreen() {
@@ -66,7 +99,9 @@
   }
 
   function clearRenderedCache() {
-    renderedCache.forEach((c) => releaseCanvas(c));
+    cacheEpoch += 1;
+    inFlightRenders.clear();
+    renderedCache.forEach((c) => queueReleaseCanvas(c));
     renderedCache.clear();
   }
 
@@ -1006,17 +1041,56 @@
     ctx.restore();
   }
 
+  const FONT_CHECK_SAMPLE = '가나다라마바사아자차카타파하123';
   let fontsWarmed = false;
-  async function ensureDisplayFontsReady() {
-    if (fontsWarmed) return;
+  let fontsWarmPromise = null;
+
+  function areDisplayFontsLoaded() {
     try {
-      await document.fonts.ready;
-      await Promise.all([
-        document.fonts.load('800 94px "Paperlogy"'),
-        document.fonts.load('700 90px "Gowun Batang"')
-      ]);
+      if (!document.fonts || typeof document.fonts.check !== 'function') return true;
+      return (
+        document.fonts.check('800 40px "Paperlogy"', FONT_CHECK_SAMPLE) &&
+        document.fonts.check('700 40px "Gowun Batang"', FONT_CHECK_SAMPLE)
+      );
+    } catch (_) {
+      return true;
+    }
+  }
+
+  async function ensureDisplayFontsReady(fontFamily) {
+    if (fontsWarmed && areDisplayFontsLoaded()) return;
+    if (!fontsWarmPromise) {
+      fontsWarmPromise = (async () => {
+        try {
+          if (document.fonts) {
+            await document.fonts.ready;
+            await Promise.all([
+              document.fonts.load('800 94px "Paperlogy"', FONT_CHECK_SAMPLE),
+              document.fonts.load('700 90px "Gowun Batang"', FONT_CHECK_SAMPLE),
+              document.fonts.load('700 92px "Gowun Batang"', '1234567890')
+            ]);
+          }
+        } catch (_) {
+        } finally {
+          fontsWarmPromise = null;
+        }
+      })();
+    }
+    await fontsWarmPromise;
+
+    try {
+      if (document.fonts && typeof document.fonts.check === 'function') {
+        const targetFont = fontFamily === 'serif'
+          ? '700 90px "Gowun Batang"'
+          : '800 94px "Paperlogy"';
+        if (!document.fonts.check(targetFont, FONT_CHECK_SAMPLE)) {
+          await document.fonts.load(targetFont, FONT_CHECK_SAMPLE);
+        }
+        fontsWarmed = areDisplayFontsLoaded();
+      } else {
+        fontsWarmed = true;
+      }
     } catch (_) {}
-    fontsWarmed = true;
   }
 
   function makeCacheKey(opts) {
@@ -1047,8 +1121,40 @@
 
   /**
    * 대상 스크린 물리 해상도(1024×768 4:3 · 1920×1080 FHD · QHD) 직결 마스터 캔버스 생성 후 캐시
+   * - 동일 cacheKey 동시 요청(덱 카드 + LIVE/NEXT 미리보기 + 반복 후렴)을 단일 Promise로 병합해 경합·중복 연산 원천 차단
    */
   async function renderToMasterCanvas(opts) {
+    const { key: cacheKey } = makeCacheKey(opts);
+
+    if (renderedCache.has(cacheKey)) {
+      const hit = renderedCache.get(cacheKey);
+      if (hit && hit.width > 0 && hit.height > 0) {
+        renderedCache.delete(cacheKey);
+        renderedCache.set(cacheKey, hit);
+        return hit;
+      }
+      renderedCache.delete(cacheKey);
+    }
+
+    const existing = inFlightRenders.get(cacheKey);
+    if (existing && existing.epoch === cacheEpoch) {
+      return existing.promise;
+    }
+
+    const myEpoch = cacheEpoch;
+    const renderPromise = buildMasterCanvasInternal(opts, cacheKey, myEpoch);
+    inFlightRenders.set(cacheKey, { promise: renderPromise, epoch: myEpoch });
+    try {
+      return await renderPromise;
+    } finally {
+      const cur = inFlightRenders.get(cacheKey);
+      if (cur && cur.promise === renderPromise) {
+        inFlightRenders.delete(cacheKey);
+      }
+    }
+  }
+
+  async function buildMasterCanvasInternal(opts, cacheKey, myEpoch) {
     const {
       slideImage,
       lyrics = '',
@@ -1059,29 +1165,23 @@
       showHeaderSpace = true
     } = opts;
 
-    const { cw, ch, sheetLyricMul, outlineMode, key: cacheKey } = makeCacheKey(opts);
+    const { cw, ch, sheetLyricMul, outlineMode } = makeCacheKey(opts);
     const scaleX = cw / DEFAULT_CW;
     const scaleY = ch / DEFAULT_CH;
     const aspect = cw / Math.max(1, ch);
     const isCompact43 = aspect < 1.55;
     const isProjectorRes = ch <= 900;
 
-    if (renderedCache.has(cacheKey)) {
-      const hit = renderedCache.get(cacheKey);
-      renderedCache.delete(cacheKey);
-      renderedCache.set(cacheKey, hit);
-      return hit;
-    }
-
     const [img] = await Promise.all([
       loadImage(slideImage),
-      ensureDisplayFontsReady()
+      ensureDisplayFontsReady(fontFamily)
     ]);
 
     const info = analyzeSheetImage(img, slideImage);
     const outCanvas = document.createElement('canvas');
     outCanvas.width = cw;
     outCanvas.height = ch;
+    outCanvas._pixelEdited = Boolean(info && info.canPixelEdit);
     const ctx = outCanvas.getContext('2d');
 
     if (!info.systems || info.systems.length === 0) {
@@ -1094,7 +1194,11 @@
         dw = Math.round(ch * imgAspect);
       }
       ctx.drawImage(img, Math.round((cw - dw) / 2), Math.round((ch - dh) / 2), dw, dh);
-      lruSet(renderedCache, cacheKey, outCanvas, MAX_RENDER_CACHE, releaseCanvas);
+      if (myEpoch === cacheEpoch) {
+        lruSet(renderedCache, cacheKey, outCanvas, MAX_RENDER_CACHE, queueReleaseCanvas);
+      } else {
+        queueReleaseCanvas(outCanvas);
+      }
       return outCanvas;
     }
 
@@ -1471,16 +1575,18 @@
       }
     });
 
-    // 웹폰트가 정상 로드된 상태일 때만 캐시 저장 (폰트 로딩 전 기본글꼴이 캐시에 고착되는 현상 방지)
+    // 웹폰트가 정상 로드되고 현재 설정 세대(cacheEpoch)와 일치할 때만 캐시 저장
     let fontReadyForCache = true;
     try {
       if (document.fonts && typeof document.fonts.check === 'function') {
         const chkFont = fontFamily === 'serif' ? '700 40px "Gowun Batang"' : '800 40px "Paperlogy"';
-        fontReadyForCache = document.fonts.check(chkFont);
+        fontReadyForCache = document.fonts.check(chkFont, FONT_CHECK_SAMPLE);
       }
     } catch (_) {}
-    if (fontReadyForCache) {
-      lruSet(renderedCache, cacheKey, outCanvas, MAX_RENDER_CACHE, releaseCanvas);
+    if (myEpoch === cacheEpoch && fontReadyForCache) {
+      lruSet(renderedCache, cacheKey, outCanvas, MAX_RENDER_CACHE, queueReleaseCanvas);
+    } else {
+      queueReleaseCanvas(outCanvas);
     }
     return outCanvas;
   }
@@ -1490,15 +1596,33 @@
    */
   const canvasTokens = new WeakMap();
 
+  function cancelCanvas(targetCanvas) {
+    if (!targetCanvas) return;
+    canvasTokens.set(targetCanvas, (canvasTokens.get(targetCanvas) || 0) + 1);
+  }
+
+  function getMasterPixelEdited(master, slideImage) {
+    if (master && typeof master._pixelEdited === 'boolean') {
+      return master._pixelEdited;
+    }
+    const info = analysisCache.get(slideImage);
+    return Boolean(info && info.canPixelEdit);
+  }
+
   function blitMasterToTarget(targetCanvas, master) {
+    if (!master || master.width <= 0 || master.height <= 0) {
+      throw new Error('Remaster source canvas has zero dimensions');
+    }
     const dW = targetCanvas.width || master.width || DEFAULT_CW;
     const dH = targetCanvas.height || master.height || DEFAULT_CH;
+    if (dW <= 0 || dH <= 0) return false;
     const tCtx = targetCanvas.getContext('2d');
     tCtx.clearRect(0, 0, dW, dH);
     const exactMatch = (master.width === dW && master.height === dH);
     tCtx.imageSmoothingEnabled = !exactMatch;
     if (!exactMatch) tCtx.imageSmoothingQuality = 'high';
     tCtx.drawImage(master, 0, 0, master.width, master.height, 0, 0, dW, dH);
+    return true;
   }
 
   /**
@@ -1506,18 +1630,26 @@
    */
   function tryRenderCachedSync(targetCanvas, opts) {
     if (!targetCanvas || !opts || !opts.slideImage) return null;
+    if (targetCanvas.width <= 0 || targetCanvas.height <= 0) return null;
     const { key } = makeCacheKey(opts);
     if (!renderedCache.has(key)) return null;
     const master = renderedCache.get(key);
+    if (!master || master.width <= 0 || master.height <= 0) {
+      renderedCache.delete(key);
+      return null;
+    }
+    renderedCache.delete(key);
+    renderedCache.set(key, master);
     const token = (canvasTokens.get(targetCanvas) || 0) + 1;
     canvasTokens.set(targetCanvas, token);
     blitMasterToTarget(targetCanvas, master);
-    const info = analysisCache.get(opts.slideImage);
-    return { ok: true, cached: true, pixelEdited: Boolean(info && info.canPixelEdit) };
+    return { ok: true, cached: true, pixelEdited: getMasterPixelEdited(master, opts.slideImage) };
   }
 
   async function renderToCanvas(targetCanvas, opts) {
     if (!targetCanvas || !opts || !opts.slideImage) return { ok: false, pixelEdited: false };
+    if (targetCanvas.width <= 0 || targetCanvas.height <= 0) return { ok: false, cancelled: true };
+
     const syncHit = tryRenderCachedSync(targetCanvas, opts);
     if (syncHit) return syncHit;
 
@@ -1525,19 +1657,18 @@
     canvasTokens.set(targetCanvas, token);
 
     try {
-      const master = await renderToMasterCanvas(opts);
-      if (canvasTokens.get(targetCanvas) !== token) {
+      let master = await renderToMasterCanvas(opts);
+      if (canvasTokens.get(targetCanvas) !== token || targetCanvas.width <= 0 || targetCanvas.height <= 0) {
         return { ok: false, cancelled: true };
       }
-      blitMasterToTarget(targetCanvas, master);
-
-      const info = analysisCache.get(opts.slideImage);
-      const result = { ok: true, pixelEdited: Boolean(info && info.canPixelEdit) };
-      // 폰트 미로드 등으로 캐시에 보관되지 않은 임시 마스터 캔버스는 즉시 GPU 메모리 해제
-      if (!renderedCache.has(makeCacheKey(opts).key)) {
-        releaseCanvas(master);
+      if (!master || master.width <= 0 || master.height <= 0) {
+        master = await renderToMasterCanvas(opts);
+        if (canvasTokens.get(targetCanvas) !== token || targetCanvas.width <= 0 || targetCanvas.height <= 0) {
+          return { ok: false, cancelled: true };
+        }
       }
-      return result;
+      blitMasterToTarget(targetCanvas, master);
+      return { ok: true, pixelEdited: getMasterPixelEdited(master, opts.slideImage) };
     } catch (err) {
       return { ok: false, error: err };
     }
@@ -1551,6 +1682,7 @@
     parseHymnHeaderTitle,
     tryRenderCachedSync,
     renderToCanvas,
+    cancelCanvas,
     clearRenderedCache
   };
 })();

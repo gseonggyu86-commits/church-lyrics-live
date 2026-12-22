@@ -409,12 +409,13 @@
         if (!settings || typeof settings !== 'object') return;
         currentSettings = Object.assign({}, currentSettings, settings);
 
-        // 4K 캔버스 캐시 누수 방지: 글꼴·구도·외곽선·크기가 바뀌면 이전 스타일 캐시 즉시 비우기
+        // 4K 캔버스 캐시 누수 방지: 글꼴·구도·외곽선·크기·헤더 여부가 바뀌면 이전 스타일 캐시 안전 정리
         const sig = [
           currentSettings.sheetLayout || 'stagger',
           currentSettings.fontFamily || 'sans',
           String(currentSettings.fontScale || 1.0),
-          currentSettings.textOutline || 'normal'
+          currentSettings.textOutline || 'normal',
+          currentSettings.showHeader !== false ? 'H' : 'NH'
         ].join('|');
         if (lastRemasterCacheKeySig && lastRemasterCacheKeySig !== sig && window.ChurchSheetRemaster && window.ChurchSheetRemaster.clearRenderedCache) {
           window.ChurchSheetRemaster.clearRenderedCache();

@@ -68,6 +68,9 @@
 15. **4:3(`1024×768`) 빔프로젝터 1:1 물리해상도 초선명 렌더링 & 프로젝터 추천 프리셋 (v1.1.1 정식 배포)**
     - `js/sheet-remaster.js`, `screen.html`, `css/screen.css`: 고정 `1920×1080` 캔버스를 4:3 프로젝터에서 `0.53배` 축소하며 생기던 오선·음표 뭉개짐과 상하 25% 여백 손실을 해소하고, 실제 송출 모니터 물리 해상도(`1024×768`·`1920×1080`·QHD)에 1:1 직결 렌더링(`resolveCanvasDims`, 1:1 무보간 복사, 오선/음표 고대비, 글자 블러 그림자 축소, 4:3 텍스트 자막 크기 보강) 적용
     - `index.html`, `css/console.css`, `js/app.js`: 우측 화면 설정 상단에 **`[📽️ 프로젝터 선명 추천]`** 원클릭 버튼 추가(고딕·굵은 외곽선·중앙 크게·105% 일괄 적용)
+16. **고딕/명조 및 화면 설정 전환 시 동시 렌더링 경합·원본 악보 혼선 해결 (v1.1.2 정식 배포)**
+    - `js/sheet-remaster.js`: 동일 `cacheKey` 동시 요청(중앙 절 카드·LIVE/NEXT 미리보기·반복 후렴) 단일 Promise 병합(`inFlightRenders`), 설정 세대 추적(`cacheEpoch`), 다음 매크로태스크 안전 GPU 해제(`queueReleaseCanvas`), 마스터 캔버스 자체 `_pixelEdited` 메타 보존, 한글 샘플 포함 폰트 프리워밍(`ensureDisplayFontsReady`) 및 `cancelCanvas`·0크기 1회 안전 재시도 추가
+    - `js/app.js`, `screen.html`: `deckRenderSeq` 세대 가드, 이전 덱 캔버스 명시적 취소(`cancelCanvas`), 스크롤 컨테이너 기준 `IntersectionObserver`(`root: elVerseGridWrap`) 및 `screen.html` 캐시 시그니처(`showHeader`) 동기화 적용 — 버튼 1회 클릭만으로 전 슬라이드 카드·미리보기·성도 스크린이 원본 혼선 없이 즉시 적용
 
 ## 교회 PC 설치 및 이후 운영 방법
 - 이 폴더를 USB에 복사해 교회 PC에서 `교회PC_설치.bat` 1회 실행 → `C:\주찬양자막송출기` 고정 설치 & 바탕화면 아이콘 생성

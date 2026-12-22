@@ -160,6 +160,7 @@
   let deckCanvasRenderTasks = new WeakMap();
   let deckRefreshDebounceTimer = null;
   let lastRenderedDeckKey = '';
+  let deckRenderSeq = 0;
 
   function resetDeckCanvasObserver() {
     if (deckCanvasObserver) {
@@ -179,7 +180,7 @@
             task();
           }
         });
-      }, { root: null, rootMargin: '320px 0px' });
+      }, { root: elVerseGridWrap || null, rootMargin: '420px 0px' });
     }
   }
 
@@ -1617,7 +1618,9 @@
           showHeaderSpace: showHeaderAny
         };
 
+        const myDeckSeq = deckRenderSeq;
         const handleCardFallback = () => {
+          if (myDeckSeq !== deckRenderSeq || !stage.isConnected) return;
           canvas.remove();
           stage.classList.remove('is-remaster-card');
           const fbImg = document.createElement('img');
@@ -1628,12 +1631,14 @@
         };
 
         const runRender = () => {
+          if (myDeckSeq !== deckRenderSeq) return;
           const syncRes = remaster.tryRenderCachedSync && remaster.tryRenderCachedSync(canvas, renderOpts);
           if (syncRes) {
             if (!syncRes.pixelEdited) handleCardFallback();
             return;
           }
           remaster.renderToCanvas(canvas, renderOpts).then((res) => {
+            if (myDeckSeq !== deckRenderSeq || !canvas.isConnected) return;
             if (res && res.cancelled) return;
             if (!res || !res.ok || !res.pixelEdited) {
               handleCardFallback();
@@ -1861,14 +1866,19 @@
   }
 
   function renderDeck() {
+    deckRenderSeq += 1;
     resetDeckCanvasObserver();
     const item = state.queue[state.viewingItemIndex];
     const deckKey = item ? (item.queueId || item.id || String(state.viewingItemIndex)) : '';
     const isSameItem = Boolean(deckKey && deckKey === lastRenderedDeckKey);
     const prevScrollTop = (isSameItem && elVerseGridWrap) ? elVerseGridWrap.scrollTop : 0;
 
-    // 기존 덱 카드 캔버스의 GPU 메모리를 DOM 제거 전에 명시적으로 해제 (장시간 예배 메모리 누수 방지)
+    // 기존 덱 카드 캔버스의 진행 중 렌더를 취소하고 GPU 메모리를 DOM 제거 전에 명시적으로 해제 (장시간 예배 메모리 누수 방지)
+    const remasterForClean = window.ChurchSheetRemaster;
     elVerseGrid.querySelectorAll('canvas').forEach((c) => {
+      if (remasterForClean && remasterForClean.cancelCanvas) {
+        remasterForClean.cancelCanvas(c);
+      }
       try { c.width = 0; c.height = 0; } catch (_) {}
     });
     elVerseGrid.innerHTML = '';
