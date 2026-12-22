@@ -1510,9 +1510,10 @@ public class ChurchBridgeServer
 
         string ext = Path.GetExtension(fullPath).ToLowerInvariant();
         string mime = GetMimeType(ext);
-        string cacheControl = (ext == ".webp" || ext == ".woff2" || ext == ".woff" || ext == ".ttf" || ext == ".png" || ext == ".ico")
-            ? "public, max-age=86400"
-            : "no-cache";
+        bool isImmutableAsset =
+            (ext == ".woff2" || ext == ".woff" || ext == ".ttf" || ext == ".ico") ||
+            (ext == ".webp" && decoded.StartsWith("sheets\\", StringComparison.OrdinalIgnoreCase));
+        string cacheControl = isImmutableAsset ? "public, max-age=86400" : "no-cache";
 
         byte[] data = headOnly ? new byte[0] : File.ReadAllBytes(fullPath);
         long contentLen = headOnly ? new FileInfo(fullPath).Length : data.Length;

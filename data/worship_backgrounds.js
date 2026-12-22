@@ -79,7 +79,7 @@ window.CHURCH_WORSHIP_BACKGROUNDS = [
     name: '엠마오의 식탁',
     subtitle: '떡과 두 잔, 함께 나누는 교제',
     mode: 'bright',
-    src: 'assets/backgrounds/immanuel_table.webp'
+    src: 'assets/backgrounds/immanuel_table.webp?v=2'
   },
   {
     id: 'immanuel_shepherd',
@@ -93,7 +93,7 @@ window.CHURCH_WORSHIP_BACKGROUNDS = [
     name: '평안의 배',
     subtitle: '같은 배에 함께 타 계신 주님',
     mode: 'bright',
-    src: 'assets/backgrounds/immanuel_boat.webp'
+    src: 'assets/backgrounds/immanuel_boat.webp?v=2'
   },
   {
     id: 'immanuel_snow_walk',
