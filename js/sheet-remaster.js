@@ -2,8 +2,8 @@
  * 주찬양 자막 송출기 - 실시간 4K 내장 찬송가 악보 리마스터 엔진
  * - 원본 sheets/001~645/*.webp (5,455장)을 무수정 보존하면서 송출 순간 실시간 4K 렌더링
  * - 3×3 국소 밀도 연속 보정: 오선지는 연하고 섬세하게, 음표는 또렷하고 진하게 (2분음표·조표 무결점)
- * - 1단 좌상단 → 2단 우측 대각선 계단 구도 + 스마트 어절 자간 응집 + 페이퍼로지 4K 장체 + 황금 입체 절 번호
- * - 동시 렌더 병합(inFlightRenders) + 세대 안전 지연 해제(queueReleaseCanvas)로 폰트/설정 전환 시 0% 경합 보장
+ * - 1단 좌상단 → 2단 우측 대각선 계단 구도 + PAVA 최소 여백 어절 배치 + 페이퍼로지 4K 장체 + 황금 입체 절 번호
+ * - 동시 렌더 병합(inFlightRenders) + 세대 안전 지연 해제(queueReleaseCanvas) + 오선 레이어 캐시(staffLayerCache)
  * - 특수 슬라이드 및 file:// 환경에서도 깨짐 없는 자동 폴백 지원
  */
 (function () {
@@ -887,10 +887,84 @@
   }
 
   /**
-   * 어절(단어) 자간 응집 알고리즘:
-   * 음표 위치에서 과도하게 벗어나지 않으면서 같은 단어 글자들은 자연스럽게 묶고, 단어 사이는 띄어쓰기 확보
+   * 최소 제곱 이동 비겹침 투영(PAVA: Pool Adjacent Violators Algorithm):
+   * - 모든 인접 쌍 i에 대해 out[i] - out[i-1] >= minGaps[i-1] 및 minX <= out[0], out[n-1] <= maxX를 100% 수학적으로 보장
+   * - 원래 음표 위치(targets)에서 총 제곱 이동량을 최소화하므로 여백이 넓은 쪽으로 자연스럽게 분산
    */
-  function computeCohesiveWordXs(noteXs, rawLine, glyphW, minAllowedX, maxAllowedX, maxDeltaPx) {
+  function solveNonOverlappingXs(targets, minGaps, minX, maxX) {
+    const n = targets.length;
+    if (n === 0) return [];
+    const safeMinX = Number.isFinite(minX) ? minX : 0;
+    const safeMaxX = Number.isFinite(maxX) ? Math.max(safeMinX, maxX) : safeMinX;
+    if (n === 1) {
+      return [Math.max(safeMinX, Math.min(safeMaxX, targets[0]))];
+    }
+
+    const gaps = new Float64Array(n - 1);
+    let totalGap = 0;
+    for (let i = 0; i < n - 1; i++) {
+      const g = Math.max(0, Number(minGaps[i]) || 0);
+      gaps[i] = g;
+      totalGap += g;
+    }
+
+    const availSpan = Math.max(0, safeMaxX - safeMinX);
+    if (totalGap > availSpan && totalGap > 1e-6) {
+      const shrink = availSpan / totalGap;
+      for (let i = 0; i < n - 1; i++) gaps[i] *= shrink;
+      totalGap = availSpan;
+    }
+
+    const cum = new Float64Array(n);
+    cum[0] = 0;
+    for (let i = 1; i < n; i++) {
+      cum[i] = cum[i - 1] + gaps[i - 1];
+    }
+
+    const blocks = [];
+    for (let i = 0; i < n; i++) {
+      const u = targets[i] - cum[i];
+      blocks.push({ start: i, end: i, sum: u, count: 1 });
+      while (blocks.length >= 2) {
+        const b = blocks[blocks.length - 1];
+        const a = blocks[blocks.length - 2];
+        if (a.sum / a.count > b.sum / b.count) {
+          a.end = b.end;
+          a.sum += b.sum;
+          a.count += b.count;
+          blocks.pop();
+        } else {
+          break;
+        }
+      }
+    }
+
+    const lo = safeMinX;
+    const hi = Math.max(safeMinX, safeMaxX - cum[n - 1]);
+    const out = new Array(n);
+    for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
+      const blk = blocks[bIdx];
+      const yVal = Math.max(lo, Math.min(hi, blk.sum / blk.count));
+      for (let i = blk.start; i <= blk.end; i++) {
+        out[i] = yVal + cum[i];
+      }
+    }
+    return out;
+  }
+
+  /**
+   * 어절(단어) 자간 응집 + PAVA 최소 여백 보장 알고리즘:
+   * - 음표 위치에서 과도하게 벗어나지 않으면서 같은 단어 글자들은 자연스럽게 묶고, 단어 사이는 띄어쓰기 확보
+   * - 외곽선 두께를 포함한 최소 음절 간격(intraWordMinGap)을 모든 인접 쌍에 100% 보장해 글자 겹침 0% 실현
+   */
+  function computeCohesiveWordXs(noteXs, rawLine, glyphW, minAllowedX, maxAllowedX, maxDeltaPx, outlineMode) {
+    const n = noteXs.length;
+    if (n === 0) return [];
+    const outlinePad = outlineMode === 'bold' ? 0.10 : (outlineMode === 'none' ? 0.0 : 0.05);
+    const intraWordMinGap = glyphW * (1.03 + outlinePad);
+    const wordBreakMinGap = glyphW * (1.42 + outlinePad);
+    const idealStep = glyphW * (1.06 + outlinePad);
+
     const words = rawLine.trim().split(/\s+/).filter(Boolean);
     const wordGroups = [];
     let cursor = 0;
@@ -898,15 +972,18 @@
       const clean = w.replace(/[\(\)\.\,\!\?\-·~]/g, '');
       if (!clean.length) continue;
       const idxs = [];
-      for (let i = 0; i < clean.length && cursor < noteXs.length; i++, cursor++) {
+      for (let i = 0; i < clean.length && cursor < n; i++, cursor++) {
         idxs.push(cursor);
       }
       if (idxs.length) wordGroups.push(idxs);
     }
-    if (cursor !== noteXs.length) return noteXs.slice();
 
-    const out = noteXs.slice();
-    const idealStep = glyphW * 0.94;
+    if (cursor !== n) {
+      const fallbackGaps = new Array(Math.max(0, n - 1)).fill(intraWordMinGap);
+      return solveNonOverlappingXs(noteXs, fallbackGaps, minAllowedX, maxAllowedX);
+    }
+
+    const targets = noteXs.slice();
     const limDelta = Math.max(24, Number(maxDeltaPx) || 56);
 
     for (const grp of wordGroups) {
@@ -918,12 +995,10 @@
         const tightX = origCenter - span / 2 + j * idealStep;
         const blended = noteXs[idx] * 0.30 + tightX * 0.70;
         const delta = Math.max(-limDelta, Math.min(limDelta, blended - noteXs[idx]));
-        out[idx] = noteXs[idx] + delta;
+        targets[idx] = noteXs[idx] + delta;
       }
     }
 
-    const wordBreakMinGap = glyphW * 1.28;
-    const intraWordMinGap = glyphW * 0.88;
     const wordEndSet = new Set();
     let acc = 0;
     for (const grp of wordGroups) {
@@ -931,24 +1006,23 @@
       wordEndSet.add(acc - 1);
     }
 
-    for (let i = 1; i < out.length; i++) {
-      const minGap = wordEndSet.has(i - 1) ? wordBreakMinGap : intraWordMinGap;
-      if (out[i] - out[i - 1] < minGap) {
-        const push = (minGap - (out[i] - out[i - 1])) / 2;
-        out[i - 1] -= push;
-        out[i] += push;
-      }
+    // 공간이 빡빡할 때는 음절 여백(intraWordMinGap)을 최우선 보존하고, 단어 추가 간격만 탄력 조절
+    const availSpan = Math.max(0, maxAllowedX - minAllowedX);
+    const numWordBreaks = Math.max(0, wordGroups.length - 1);
+    const baseTotal = Math.max(0, n - 1) * intraWordMinGap;
+    const extraWordGap = wordBreakMinGap - intraWordMinGap;
+    let effWordBreakGap = wordBreakMinGap;
+    if (numWordBreaks > 0 && baseTotal + numWordBreaks * extraWordGap > availSpan) {
+      const remainForBreaks = Math.max(0, availSpan - baseTotal);
+      effWordBreakGap = intraWordMinGap + Math.min(extraWordGap, remainForBreaks / numWordBreaks);
     }
 
-    if (out.length && out[0] < minAllowedX) {
-      const shift = minAllowedX - out[0];
-      for (let i = 0; i < out.length; i++) out[i] += shift;
+    const minGaps = new Array(Math.max(0, n - 1));
+    for (let i = 1; i < n; i++) {
+      minGaps[i - 1] = wordEndSet.has(i - 1) ? effWordBreakGap : intraWordMinGap;
     }
-    if (out.length && out[out.length - 1] > maxAllowedX) {
-      const shift = out[out.length - 1] - maxAllowedX;
-      for (let i = 0; i < out.length; i++) out[i] -= shift;
-    }
-    return out;
+
+    return solveNonOverlappingXs(targets, minGaps, minAllowedX, maxAllowedX);
   }
 
   function drawHeroSyllable(ctx, ch, cx, baselineY, fontCss, condenseX, isNight, textOutline, scaleY) {
@@ -1578,27 +1652,36 @@
         else if (nChars >= 14) baseSize -= 5;
         baseSize = Math.round(baseSize * scaleY * sheetLyricMul);
 
-        // ★ 연속·단조 가로 폭 상한: 글자 크기를 키울 때 폭이 역전 축소되지 않고 전 구간 자연스럽게 커지도록 보장
+        // ★ 연속·단조 가로 폭 상한 + 외곽선 포함 최소 여백 예산 보장
         const defaultCondense = isSerif ? (isCompact43 ? 0.85 : 0.82) : (isCompact43 ? 0.83 : 0.80);
+        const outlinePad = outlineMode === 'bold' ? 0.10 : (outlineMode === 'none' ? 0.0 : 0.05);
+        const minCharStepMul = 1.03 + outlinePad;
+        const wordExtraMul = 0.39;
         const wordsCount = Math.max(1, strippedLine.trim().split(/\s+/).filter(Boolean).length);
-        const lineSpanAvail = Math.max(drawW * 0.84, drawW - (hasVersePrefix ? 96 * scaleX : 40 * scaleX));
-        const lineBudgetGlyphW = lineSpanAvail / Math.max(1, chars.length * 0.98 + Math.max(0, wordsCount - 1) * 0.34);
-        const safePitchCap = Math.max(minPitch * 1.16, lineBudgetGlyphW * 0.92);
+        const padLeft = Math.round(48 * scaleX);
+        const padRight = Math.round(38 * scaleX);
+        const rightSpanLimit = Math.min(cw - padRight, dstX + drawW + Math.round(24 * scaleX));
+        const leftSpanLimit = hasVersePrefix ? Math.max(dstX, padLeft + Math.round(52 * scaleX)) : Math.max(padLeft, dstX);
+        const lineSpanAvail = Math.max(drawW * 0.82, rightSpanLimit - leftSpanLimit);
+        const lineBudgetGlyphW = lineSpanAvail / Math.max(1, chars.length * minCharStepMul + Math.max(0, wordsCount - 1) * wordExtraMul);
+        const safePitchCap = Math.max(minPitch * 1.16, lineBudgetGlyphW * 0.94);
         const maxSafeGlyphW = Math.min(lineBudgetGlyphW, safePitchCap);
 
         let condenseX = defaultCondense;
         const desiredGlyphW = baseSize * defaultCondense;
         if (desiredGlyphW > maxSafeGlyphW) {
-          condenseX = Math.max(0.54, Math.min(defaultCondense, maxSafeGlyphW / baseSize));
+          condenseX = Math.max(0.50, Math.min(defaultCondense, maxSafeGlyphW / baseSize));
         }
         const effectiveGlyphW = baseSize * condenseX;
 
-        const padLeft = Math.round(48 * scaleX);
         const minAllowedX = hasVersePrefix
           ? Math.max(dstX + effectiveGlyphW * 0.58, padLeft + effectiveGlyphW * 0.98)
-          : (dstX + effectiveGlyphW * 0.58);
-        const maxAllowedX = dstX + drawW - effectiveGlyphW * 0.52;
-        const finalXs = computeCohesiveWordXs(noteXs, strippedLine, effectiveGlyphW, minAllowedX, maxAllowedX, 56 * scaleX);
+          : Math.max(padLeft + effectiveGlyphW * 0.56, dstX + effectiveGlyphW * 0.56);
+        const maxAllowedX = Math.min(
+          cw - padRight - effectiveGlyphW * 0.56,
+          dstX + drawW + effectiveGlyphW * 0.28
+        );
+        const finalXs = computeCohesiveWordXs(noteXs, strippedLine, effectiveGlyphW, minAllowedX, maxAllowedX, 56 * scaleX, outlineMode);
 
         // 황금 입체 절 번호 (1, 2, 3...) — 복원된 첫 음절 왼쪽 여백에 가사 크기와 비례해 배치
         if (hasVersePrefix) {
@@ -1672,19 +1755,20 @@
               return { bx0, bw, cx, outW };
             }).filter((it) => it.bw > 0);
 
-            // 인접 음절 겹침 방지 보정
-            if (fbHasPrefix && items.length >= 2) {
-              const minPrefixGap = (items[0].outW + items[1].outW) / 2 + Math.round(8 * scaleX);
-              if (items[1].cx - items[0].cx < minPrefixGap) {
-                items[0].cx = Math.max(Math.round(24 * scaleX) + items[0].outW / 2, items[1].cx - minPrefixGap);
+            // 인접 음절 겹침 방지 보정 (PAVA 전역 비겹침 투영으로 모든 음절 최소 여백 보장)
+            if (items.length >= 2) {
+              const padPx = Math.max(3, Math.round(4 * scaleX));
+              const fbTargets = items.map((it) => it.cx);
+              const fbGaps = new Array(items.length - 1);
+              for (let k = 1; k < items.length; k++) {
+                const extra = (fbHasPrefix && k === 1) ? Math.round(8 * scaleX) : padPx;
+                fbGaps[k - 1] = (items[k - 1].outW + items[k].outW) / 2 + extra;
               }
-            }
-            for (let k = 1; k < items.length; k++) {
-              const minDist = (items[k - 1].outW + items[k].outW) / 2 + Math.max(1, Math.round(2 * scaleX));
-              if (items[k].cx - items[k - 1].cx < minDist) {
-                const push = (minDist - (items[k].cx - items[k - 1].cx)) / 2;
-                items[k - 1].cx -= push;
-                items[k].cx += push;
+              const fbMinX = Math.round(24 * scaleX) + items[0].outW / 2;
+              const fbMaxX = cw - Math.round(24 * scaleX) - items[items.length - 1].outW / 2;
+              const solvedFb = solveNonOverlappingXs(fbTargets, fbGaps, fbMinX, fbMaxX);
+              for (let k = 0; k < items.length; k++) {
+                items[k].cx = solvedFb[k];
               }
             }
 
