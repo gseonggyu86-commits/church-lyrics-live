@@ -1,4 +1,5 @@
-﻿param(
+﻿# 주찬양 자막 송출기 - 교회 PC 자동 설치 도우미 (최종수정 2026-12-25: HANDOFF.md 등 내부/개발 파일 완전 제외)
+param(
   [string]$SourceDir = '',
 
   [ValidateSet('Auto', 'Current', 'Copy')]
@@ -135,7 +136,7 @@ if ($chosenMode -eq 'Copy') {
       New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
     }
     # 개발 원본 마커(.dev-source), .git, 배포 전용 스크립트, 내부 문서, 원격설정 키트, 기존 .lnk는 교회 PC 복사에서 제외!
-    & robocopy $source $targetDir /E /MT:16 /R:2 /W:1 /NP /NFL /NDL /NJH /NJS /XD '.git' '.github' '_update_backup' '_update_tmp*' '원격설정' /XF '*.lnk' '.dev-source' '.update-token' 'update-notice.json' '패치_배포하기.bat' 'publish-update.ps1' 'AGENTS.md' 'CLAUDE.md' 'blueprint.md' '_현황판.md' '_지시서_*.md' | Out-Null
+    & robocopy $source $targetDir /E /MT:16 /R:2 /W:1 /NP /NFL /NDL /NJH /NJS /XD '.git' '.github' '_update_backup' '_update_tmp*' '원격설정' /XF '*.lnk' '.dev-source' '.update-token' 'update-notice.json' '패치_배포하기.bat' 'publish-update.ps1' 'HANDOFF.md' 'AGENTS.md' 'CLAUDE.md' 'blueprint.md' '_현황판.md' '_지시서_*.md' | Out-Null
     if ($LASTEXITCODE -ge 8) {
       Write-Host "[오류] 파일 복사 중 문제가 발생했습니다 (robocopy code: $LASTEXITCODE)." -ForegroundColor Red
       exit 1

@@ -1,4 +1,5 @@
-﻿param(
+﻿# 주찬양 자막 송출기 - GitHub 자동 업데이트 엔진 (최종수정 2026-12-25: 개발파일 재유입 차단·핵심 16종 무결성 검증·구유입 파일 정리)
+param(
   [string]$AppDir = '',
 
   [ValidateSet('Startup', 'CheckOnly', 'Apply')]
@@ -411,8 +412,13 @@ $backupDir = Join-Path $root '_update_backup'
 $zipPath = Join-Path $tmpDir 'patch.zip'
 $extractDir = Join-Path $tmpDir 'extracted'
 
-$excludeDirs = @('sheets', '.git', '.github', '_update_backup', '_update_tmp')
-$excludeFiles = @('.dev-source', '.update-token', 'update-notice.json', '*.lnk', '*.log', '*.bak')
+$excludeDirs = @('sheets', '.git', '.github', '_update_backup', '_update_tmp', '원격설정')
+$excludeFiles = @(
+  '.dev-source', '.update-token', 'update-notice.json',
+  '*.lnk', '*.log', '*.bak',
+  '패치_배포하기.bat', 'publish-update.ps1', 'HANDOFF.md',
+  'AGENTS.md', 'CLAUDE.md', 'blueprint.md', '_현황판.md', '_지시서_*.md'
+)
 
 try {
   New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
@@ -476,10 +482,18 @@ try {
     }
   }
 
-  # 필수 핵심 파일 존재 검증
-  foreach ($reqFile in @('index.html', 'screen.html', 'js\app.js', 'version.json')) {
-    if (-not (Test-Path -LiteralPath (Join-Path $payloadRoot $reqFile))) {
-      throw "패치에 필수 파일($reqFile)이 누락되어 적용을 중단했습니다."
+  # 필수 핵심 파일 존재 및 비어있지 않음 무결성 검증
+  $requiredPatchFiles = @(
+    'index.html', 'screen.html', 'version.json',
+    'js\app.js', 'js\editor.js', 'js\pptx-importer.js', 'js\screen-sync.js', 'js\sheet-remaster.js', 'js\storage.js',
+    'css\console.css', 'css\screen.css',
+    'tools\local-bridge.ps1', 'tools\launch-app.ps1',
+    'data\hymns_new_645.js', 'data\responsive_readings.js', 'data\worship_backgrounds.js'
+  )
+  foreach ($reqFile in $requiredPatchFiles) {
+    $reqPath = Join-Path $payloadRoot $reqFile
+    if (-not (Test-Path -LiteralPath $reqPath) -or ((Get-Item -LiteralPath $reqPath).Length -le 0)) {
+      throw "패치에 필수 파일($reqFile)이 누락되거나 비어 있어 적용을 중단했습니다."
     }
   }
 
@@ -518,6 +532,16 @@ try {
       Copy-FilteredTree -srcRoot $backupDir -dstRoot $root -excludeDirs @('sheets', '.git', '_update_backup') -excludeFiles @()
     } catch {}
     throw "패치 적용 중 오류가 발생하여 이전 버전으로 자동 복구했습니다: $($_.Exception.Message)"
+  }
+
+  # 이전 업데이터에서 교회 PC에 유입되었을 수 있는 개발 전용 파일 안전 정리 (개발 원본 폴더는 보호)
+  if (-not (Test-Path -LiteralPath (Join-Path $root '.git')) -and -not (Test-Path -LiteralPath (Join-Path $root '.dev-source'))) {
+    foreach ($staleRel in @('패치_배포하기.bat', 'tools\publish-update.ps1', 'HANDOFF.md')) {
+      $stalePath = Join-Path $root $staleRel
+      if (Test-Path -LiteralPath $stalePath) {
+        Remove-Item -LiteralPath $stalePath -Force -ErrorAction SilentlyContinue
+      }
+    }
   }
 
   # SmartScreen 차단 표시 해제

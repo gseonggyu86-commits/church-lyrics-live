@@ -1,5 +1,5 @@
 /**
- * 주찬양 자막 송출기 - 메인 방송실 콘솔 엔진
+ * 주찬양 자막 송출기 - 메인 방송실 콘솔 엔진 (최종수정 2026-12-25: 비표준 포트/file:// Origin 분리 안내 추가)
  * - 자막 위주(심플) ↔ 예배 전체 모드 즉시 전환
  * - 절단위 즉시 점프 송출 + 오송출 방지 준비 화면 + 다음 절 미리보기
  * - PPT/PPTX/이미지 드래그&드롭 불러오기 & IndexedDB 영구 저장 & JSON 순서 백업
@@ -6118,9 +6118,17 @@
     const btnVer = document.getElementById('btnAppVersion');
     if (!btnVer || window.location.protocol === 'file:') {
       if (btnVer && window.location.protocol === 'file:') {
-        btnVer.title = '바탕화면 아이콘 또는 [교회자막_실행.bat]으로 실행하면 자동 업데이트가 활성화됩니다';
+        btnVer.title = '파일(file://) 직접 열기 모드 · 바탕화면 아이콘 또는 [교회자막_실행.bat]으로 실행하면 교회 보관함·확장모니터 원클릭·자동 업데이트가 활성화됩니다';
+        showToast('ℹ️ 파일(file://) 모드로 열렸습니다. 저장된 교회 보관함·확장모니터 송출은 바탕화면 아이콘으로 실행해 주세요.');
       }
       return;
+    }
+
+    const isLoopback = window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
+    const currentPort = window.location.port || '';
+    const isFallbackPort = isLoopback && currentPort && currentPort !== '38471';
+    if (isFallbackPort) {
+      showToast(`⚠️ 보조 포트(${currentPort})로 열렸습니다. 기존 교회 보관함(38471)이 안 보이면 앱을 닫고 바탕화면 아이콘으로 다시 실행해 주세요.`);
     }
 
     let currentMeta = null;

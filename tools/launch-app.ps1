@@ -1,4 +1,5 @@
-﻿param(
+﻿# 주찬양 자막 송출기 - 무설치 로컬 브리지·앱 런처 (최종수정 2026-12-25: 기본 포트 38471 최우선 해제 대기 강화)
+param(
   [string]$AppDir = '',
   [int]$Port = 38471
 )
@@ -51,10 +52,13 @@ if (Test-Path -LiteralPath $bridgeScript) {
   foreach ($p in $candidates) {
     $state = Test-BridgeAlive -checkPort $p -expectedRoot $root
     if ($state -eq 'outdated') {
-      # 구버전 브리지가 떠 있으면 자동 종료 후 최신 버전으로 교체
+      # 구버전 브리지가 떠 있으면 자동 종료 후 기본 포트(38471)가 완전히 풀릴 때까지 최대 2초 대기
       try { Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/api/shutdown" -f $p) -Method Post -TimeoutSec 1 | Out-Null } catch {}
-      Start-Sleep -Milliseconds 450
-      $state = Test-BridgeAlive -checkPort $p -expectedRoot $root
+      for ($w = 0; $w -lt 16; $w++) {
+        Start-Sleep -Milliseconds 125
+        $state = Test-BridgeAlive -checkPort $p -expectedRoot $root
+        if ($state -eq 'none') { break }
+      }
     }
     if ($state -eq 'same') {
       $activePort = $p
