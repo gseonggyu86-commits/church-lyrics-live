@@ -4,6 +4,24 @@
 )
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+try { [Console]::InputEncoding = [System.Text.Encoding]::UTF8 } catch {}
+try { $Host.UI.RawUI.WindowTitle = '오래된 PPT 고화질 변환 도우미 (주찬양 자막 송출기)' } catch {}
+
+if (-not $InputPaths -or $InputPaths.Count -eq 0) {
+  Write-Host "====================================================================" -ForegroundColor Cyan
+  Write-Host "  [오래된 PPT 고화질 변환 도우미] (주찬양 자막 송출기)" -ForegroundColor Cyan
+  Write-Host "====================================================================" -ForegroundColor Cyan
+  Write-Host ""
+  Write-Host "  사용 방법:" -ForegroundColor Yellow
+  Write-Host "  교회에서 쓰던 오래된 .ppt 또는 .pptx 파일(여러 개 가능)을" -ForegroundColor White
+  Write-Host "  [PPT_고화질_변환도우미.bat] 아이콘 위에 끌어다 놓으세요(드래그 앤 드롭)." -ForegroundColor White
+  Write-Host ""
+  Write-Host "  - 악보/바탕그림이 복잡한 오래된 PPT를 100% 원본 모양 그대로" -ForegroundColor Green
+  Write-Host "    고화질 PNG 슬라이드 이미지 폴더로 자동 변환해 줍니다." -ForegroundColor Green
+  Write-Host "  - 또는 구형 .ppt를 최신 .pptx로 변환해 줍니다." -ForegroundColor Green
+  Write-Host "====================================================================" -ForegroundColor Cyan
+  exit 0
+}
 
 Write-Host "====================================================================" -ForegroundColor Cyan
 Write-Host "  [주찬양 자막 송출기] 오래된 PPT / 악보 PPT 일괄 변환 도우미" -ForegroundColor Cyan
@@ -36,6 +54,7 @@ if ($files.Count -eq 0) {
 $wasPptRunning = @(Get-Process -Name 'POWERPNT' -ErrorAction SilentlyContinue).Count -gt 0
 try {
   $pptApp = New-Object -ComObject PowerPoint.Application
+  try { $pptApp.DisplayAlerts = 1 } catch {} # ppAlertsNone
 } catch {
   Write-Host "[오류] 이 PC에 Microsoft PowerPoint가 설치되어 있지 않아 자동 변환을 실행할 수 없습니다." -ForegroundColor Red
   Write-Host "       파워포인트가 설치된 교회 방송실 PC에서 실행해 주세요." -ForegroundColor Yellow
@@ -80,7 +99,8 @@ try {
         Write-Host "     (이 폴더 안의 PNG 이미지를 통째로 주찬양 자막 송출기 화면에 끌어다 놓으세요!)" -ForegroundColor Cyan
       }
     } finally {
-      $pres.Close()
+      try { $pres.Close() } catch {}
+      try { [System.Runtime.InteropServices.Marshal]::ReleaseComObject($pres) | Out-Null } catch {}
     }
   }
 } finally {
@@ -89,7 +109,11 @@ try {
       $pptApp.Quit()
     }
   } catch {}
-  [System.Runtime.InteropServices.Marshal]::ReleaseComObject($pptApp) | Out-Null
+  try { [System.Runtime.InteropServices.Marshal]::ReleaseComObject($pptApp) | Out-Null } catch {}
+  try {
+    [GC]::Collect()
+    [GC]::WaitForPendingFinalizers()
+  } catch {}
 }
 
 Write-Host ""

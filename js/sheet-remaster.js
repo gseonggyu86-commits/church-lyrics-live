@@ -1195,6 +1195,7 @@
         opts.slideImage || '',
         opts.lyrics || '',
         opts.sectionName || '',
+        opts.slideIndex === 0 ? 'S0' : 'SN',
         opts.isNight ? 'N' : 'B',
         opts.layout || 'stagger',
         opts.fontFamily || 'sans',

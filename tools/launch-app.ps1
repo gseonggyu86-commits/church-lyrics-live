@@ -24,7 +24,7 @@ if (Test-Path -LiteralPath $updaterScript) {
   } catch {}
 }
 
-$expectedBridgeVersion = 4
+$expectedBridgeVersion = 5
 
 function Test-BridgeAlive([int]$checkPort, [string]$expectedRoot) {
   try {
@@ -62,23 +62,30 @@ if (Test-Path -LiteralPath $bridgeScript) {
     } elseif ($state -eq 'none') {
       $psExe = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
       if (-not (Test-Path -LiteralPath $psExe)) { $psExe = 'powershell.exe' }
-      Start-Process -FilePath $psExe -WindowStyle Hidden -WorkingDirectory $root -ArgumentList @(
+      $spawnedBridge = Start-Process -FilePath $psExe -WindowStyle Hidden -PassThru -WorkingDirectory $root -ArgumentList @(
         '-NoProfile',
         '-ExecutionPolicy', 'Bypass',
         '-File', $bridgeScript,
         '-AppDir', $root,
         '-Port', [string]$p
-      ) | Out-Null
+      )
 
-      # 브리지 응답 대기 (최대 5초)
-      for ($i = 0; $i -lt 40; $i++) {
+      # 브리지 응답 대기 (저사양 PC C# 최초 컴파일 포함 최대 10초 대기)
+      for ($i = 0; $i -lt 80; $i++) {
         Start-Sleep -Milliseconds 125
         if ((Test-BridgeAlive -checkPort $p -expectedRoot $root) -eq 'same') {
           $activePort = $p
           break
         }
+        if ($spawnedBridge -and $spawnedBridge.HasExited) {
+          break
+        }
       }
       if ($activePort -gt 0) { break }
+      # 시간 초과 시 중복 포트 기동 전 미응답 프로세스 안전 정리
+      if ($spawnedBridge -and -not $spawnedBridge.HasExited) {
+        try { $spawnedBridge.Kill() } catch {}
+      }
     }
   }
 }

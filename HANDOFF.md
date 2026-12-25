@@ -79,6 +79,16 @@
 19. **「예수 임마누엘」 내장 예배 화보 배경 6종 추가 & 하단 구도 여백 교정 (v1.1.5 → v1.1.6 정식 배포)**
     - `assets/backgrounds/immanuel_*.webp` (6종 · 1920×1080 고화질 WebP · 총 442KB), `data/worship_backgrounds.js`, `index.html`: 사계절 일상 임마누엘 4종(`함께 걷는 길` · `엠마오의 식탁` · `선한 목자의 곁` · `평안의 배`) + 성탄·겨울 임마누엘 2종(`눈길의 동행` · `성탄의 감람나무`) 전부 밝은 톤(`bright`, 상단 75%+ 가사·악보 여백) 추가. 기본 내장 화보 9종 → 15종(+ 단색 1종 = 16종 4×4 그리드) 확대
     - `v1.1.6` → `v1.1.7`: 2단 악보 가사 하단과 피사체 겹침 방지를 위해 `immanuel_table.webp`(식탁·두 잔 `-100px` 하향) 및 `immanuel_boat.webp`(배·부자 `-112px` 하향) 상단 자연 연장 보정 완료(94장·88장 105% 프로젝터 프리셋 겹침 0% 실측 확인) + `tools/local-bridge.ps1` 예배 화보 배경 24시간 브라우저 캐시(`max-age=86400`) 제거(`sheets\`·폰트만 장기 캐시) 및 `?v=2` 캐시 버스터 적용으로 기존 브라우저 캐시 즉시 무효화
+20. **최종 완성 정밀 오류 점검 15건 전수 수리 & 로컬 브리지 v5 보안·안정성 강화 (v1.1.8 정식 배포)**
+    - **로컬 브리지 v5 보안·HTTP 규격 (`tools/local-bridge.ps1`, `tools/launch-app.ps1`)**: `Path.GetFullPath()` 정규화 후 세그먼트 단위 차단으로 `/foo/../.git/config`·`AGENTS.md`·`원격설정/`·`tools/`·스크립트 파일 노출 원천 차단, `Host`(`127.0.0.1`/`localhost`)·`Origin`·`Sec-Fetch-Site: cross-site` 검증으로 외부 웹페이지 CSRF/DNS 리바인딩 차단, 미완성(중단) POST 본문 NUL 패딩 수용 폐기 및 `/api/state` JSON 형식 검증, `HEAD` 403/404 무바디 HTTP/1.1 준수, 업데이트 `stdout` JSON 라인 단위 안전 추출, `launch-app.ps1` 브리지 최초 컴파일 대기 10초 확장 및 타임아웃 시 중복 프로세스 정리
+    - **예배 현장 실전 동작·정합 수리 (`js/app.js`, `js/editor.js`, `js/pptx-importer.js`, `js/storage.js`, `js/sheet-remaster.js`, `screen.html`, `index.html`)**:
+      - 신규 설치 PC `sheetArtV3QueueMigrated` 기본값 반영으로 `[📝 가사만]` 찬송가 재실행 시 강제 악보 덮어쓰기 차단
+      - `구찬송가·통일` 탭 `[📝 가사만]`(`savedCustom` 강제 텍스트 전환)·악보 모드 `hymnVersion` 일치·`🏷️ 첫구절 표시` 무수정 보관함 오염 차단(`quickRenameDirty`)
+      - `editor.js` 예배 화보 악보(`image`) 모드에서도 가사·구가사 편집란 직접 노출 + 손상 이미지 업로드 방어
+      - 긴급 알림·대기 화면 모달 임시 드래프트 분리(`draftAlert*`/`draftWaitBadge`)로 `닫기(취소)` 시 라이브 화면 변조 원천 차단
+      - PPT 불러오기 `hideF5Buttons: false` 전 파서(브리지/`.pptx`/구형 `.ppt`) 반영 + `text-only` 단순 마스터 배경 `slideImage` 혼입 제거
+      - 콘솔↔`screen.html` 구버전 `dark-sheet`/`warm-sheet` 내장 찬송가 `'art'` 통일, `goPrevSlide` `stopAtSongEnd` 대칭 보호, 전체 백업 복원 시 4K 캐시 정리·즉시 저장·구조 검증, IndexedDB `tx.onabort` 처리, 업데이트 실패 시 버튼 라벨 원복, `index.html` 폴백 버전 `v1.1.8` 동기화
+    - **설치·배치·문서 마무리 (`PPT_고화질_변환도우미.bat`, `tools/convert_ppt.ps1`, `tools/install-church-pc.ps1`, `사용설명서.txt`)**: `.bat` 순수 ASCII 화(`win-traps.md` #9 준수) 및 COM 정리 보강, 교회 PC 복사 시 결이 문서·`원격설정`·`publish-update.ps1` 제외, 사용설명서 15종 화보·프로젝터 추천 프리셋 반영
 
 ## 교회 PC 설치 및 이후 운영 방법
 - 이 폴더를 USB에 복사해 교회 PC에서 `교회PC_설치.bat` 1회 실행 → `C:\주찬양자막송출기` 고정 설치 & 바탕화면 아이콘 생성

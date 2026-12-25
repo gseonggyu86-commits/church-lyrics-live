@@ -177,6 +177,39 @@
         });
         imgWrap.appendChild(pickBtn);
         box.appendChild(imgWrap);
+
+        const isBuiltInSheet = Boolean(sec.slideImage && /(^|\/)sheets\/\d{3}\/\d+\.webp(\?|$)/i.test(sec.slideImage));
+        const hasSheetLyrics = Boolean(sec.lyricsNew || sec.lyricsOld || isBuiltInSheet);
+        if (hasSheetLyrics) {
+          const taImg = document.createElement('textarea');
+          taImg.className = 'textarea-field';
+          taImg.rows = 2;
+          taImg.placeholder = '악보/자막 가사 (4K 예배 화보 악보와 [M] 큰 글자 자막에 함께 반영됩니다)';
+          taImg.value = sec.lyricsNew || '';
+          taImg.addEventListener('input', () => { sec.lyricsNew = taImg.value; });
+          box.appendChild(taImg);
+
+          if (sec.lyricsOld || ['찬송가', '새찬송가', '구찬송가'].includes(selectCategory.value)) {
+            const detOld = document.createElement('details');
+            detOld.style.cssText = 'font-size: 11.5px; color: #94a3b8;';
+            if (editingHymnVersion === 'old' || selectCategory.value === '구찬송가') {
+              detOld.open = Boolean(sec.lyricsOld);
+            }
+            const sumOld = document.createElement('summary');
+            sumOld.style.cursor = 'pointer';
+            sumOld.textContent = sec.lyricsOld ? '통일찬송가(구가사) 편집' : '+ 통일찬송가(구가사) 별도 입력';
+            detOld.appendChild(sumOld);
+            const taOldImg = document.createElement('textarea');
+            taOldImg.className = 'textarea-field';
+            taOldImg.rows = 2;
+            taOldImg.style.marginTop = '6px';
+            taOldImg.placeholder = '비워두면 새가사가 그대로 송출됩니다.';
+            taOldImg.value = sec.lyricsOld || '';
+            taOldImg.addEventListener('input', () => { sec.lyricsOld = taOldImg.value; });
+            detOld.appendChild(taOldImg);
+            box.appendChild(detOld);
+          }
+        }
       } else {
         if (dtype === 'scripture') {
           const refInput = document.createElement('input');
@@ -349,7 +382,17 @@
   slideImageInput.addEventListener('change', async () => {
     const file = slideImageInput.files && slideImageInput.files[0];
     if (!file) return;
-    const dataUrl = await global.ChurchImporter.optimizeImageDataUrl(file);
+    showEditorNotice('');
+    let dataUrl = '';
+    try {
+      dataUrl = await global.ChurchImporter.optimizeImageDataUrl(file);
+    } catch (_) {
+      dataUrl = '';
+    }
+    if (!dataUrl) {
+      showEditorNotice('⚠️ 선택한 이미지 파일을 읽지 못했습니다. 손상되었거나 지원하지 않는 형식입니다.');
+      return;
+    }
     const target = slideImageInput.dataset.targetSlideIdx;
     if (target === '__NEW__') {
       workingSlides.push({

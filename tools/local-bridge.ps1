@@ -459,6 +459,13 @@ public class ChurchBridgeServer
                 query = rawPath.Substring(qIdx + 1);
             }
 
+            bool isHeadReq = (method == "HEAD");
+            if (!IsAllowedHostHeader(headers) || !IsAllowedOriginHeaders(headers))
+            {
+                WriteResponse(stream, 403, "Forbidden", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Forbidden"), "no-store", isHeadReq);
+                return;
+            }
+
             if (method == "OPTIONS")
             {
                 WriteResponse(stream, 204, "No Content", "text/plain", new byte[0], "no-cache");
@@ -470,7 +477,7 @@ public class ChurchBridgeServer
                 var resp = new Dictionary<string, object>();
                 resp["ok"] = true;
                 resp["app"] = "ChurchLyricsLive";
-                resp["bridgeVersion"] = 4;
+                resp["bridgeVersion"] = 5;
                 resp["hasPowerPoint"] = _hasPowerPoint;
                 resp["appDir"] = _appDir;
                 resp["port"] = _port;
@@ -497,7 +504,8 @@ public class ChurchBridgeServer
             if (pathOnly == "/api/state" && method == "POST")
             {
                 string jsonStr = Encoding.UTF8.GetString(body ?? new byte[0]);
-                if (!string.IsNullOrEmpty(jsonStr))
+                string trimmedState = (jsonStr ?? "").Trim();
+                if (!string.IsNullOrEmpty(trimmedState) && trimmedState.StartsWith("{") && trimmedState.EndsWith("}") && jsonStr.IndexOf('\0') < 0)
                 {
                     if (jsonStr.IndexOf("\"RENDER_SLIDE\"", StringComparison.Ordinal) >= 0)
                     {
@@ -617,11 +625,11 @@ public class ChurchBridgeServer
             // Static file serving
             if (method == "GET" || method == "HEAD")
             {
-                ServeStaticFile(stream, pathOnly, method == "HEAD");
+                ServeStaticFile(stream, pathOnly, isHeadReq);
                 return;
             }
 
-            WriteResponse(stream, 404, "Not Found", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Not Found"), "no-cache");
+            WriteResponse(stream, 404, "Not Found", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Not Found"), "no-cache", isHeadReq);
         }
         catch
         {
@@ -980,7 +988,7 @@ public class ChurchBridgeServer
         var resp = new Dictionary<string, object>();
         resp["ok"] = true;
         resp["bridge"] = true;
-        resp["bridgeVersion"] = 4;
+        resp["bridgeVersion"] = 5;
         resp["port"] = _port;
         resp["browserName"] = _browserName;
         resp["hasPowerPoint"] = _hasPowerPoint;
@@ -1444,11 +1452,24 @@ public class ChurchBridgeServer
                 stdout = outSb.ToString();
             }
 
-            string trimmed = (stdout ?? "").Trim();
-            if (!trimmed.StartsWith("{"))
+            string trimmed = "";
+            string rawOut = (stdout ?? "").TrimStart('\uFEFF').Trim();
+            if (rawOut.StartsWith("{") && rawOut.EndsWith("}"))
             {
-                int braceIdx = trimmed.LastIndexOf('{');
-                if (braceIdx >= 0) trimmed = trimmed.Substring(braceIdx);
+                trimmed = rawOut;
+            }
+            else if (!string.IsNullOrEmpty(rawOut))
+            {
+                string[] outLines = rawOut.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                for (int li = outLines.Length - 1; li >= 0; li--)
+                {
+                    string cand = outLines[li].TrimStart('\uFEFF').Trim();
+                    if (cand.StartsWith("{") && cand.EndsWith("}"))
+                    {
+                        trimmed = cand;
+                        break;
+                    }
+                }
             }
 
             if (trimmed.StartsWith("{") && trimmed.EndsWith("}"))
@@ -1481,30 +1502,121 @@ public class ChurchBridgeServer
         }
     }
 
+    private bool IsAllowedHostHeader(Dictionary<string, string> headers)
+    {
+        if (headers == null || !headers.ContainsKey("Host")) return true;
+        string host = (headers["Host"] ?? "").Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(host)) return true;
+        return host == "127.0.0.1"
+            || host == "localhost"
+            || host == "[::1]"
+            || host == ("127.0.0.1:" + _port)
+            || host == ("localhost:" + _port)
+            || host == ("[::1]:" + _port);
+    }
+
+    private bool IsAllowedOriginHeaders(Dictionary<string, string> headers)
+    {
+        if (headers == null) return true;
+        if (headers.ContainsKey("Sec-Fetch-Site"))
+        {
+            string sfs = (headers["Sec-Fetch-Site"] ?? "").Trim().ToLowerInvariant();
+            if (sfs == "cross-site") return false;
+        }
+        if (headers.ContainsKey("Origin"))
+        {
+            string origin = (headers["Origin"] ?? "").Trim().ToLowerInvariant();
+            if (!string.IsNullOrEmpty(origin))
+            {
+                string allowIp = "http://127.0.0.1:" + _port;
+                string allowLocal = "http://localhost:" + _port;
+                if (origin != allowIp && origin != allowLocal) return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool IsBlockedRelativePath(string relCanonical)
+    {
+        if (string.IsNullOrEmpty(relCanonical)) return true;
+        string[] segs = relCanonical.Split(new char[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
+        if (segs.Length == 0) return true;
+
+        for (int i = 0; i < segs.Length; i++)
+        {
+            string seg = segs[i];
+            if (seg.StartsWith(".")) return true;
+            if (seg.StartsWith("_update_", StringComparison.OrdinalIgnoreCase)) return true;
+        }
+
+        string top = segs[0];
+        if (top.Equals("tools", StringComparison.OrdinalIgnoreCase) || top.Equals("원격설정", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        string leaf = segs[segs.Length - 1];
+        if (leaf.Equals("AGENTS.md", StringComparison.OrdinalIgnoreCase)
+            || leaf.Equals("CLAUDE.md", StringComparison.OrdinalIgnoreCase)
+            || leaf.Equals("blueprint.md", StringComparison.OrdinalIgnoreCase)
+            || leaf.Equals("HANDOFF.md", StringComparison.OrdinalIgnoreCase)
+            || leaf.Equals("_현황판.md", StringComparison.OrdinalIgnoreCase)
+            || leaf.StartsWith("_지시서_", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        string ext = Path.GetExtension(leaf).ToLowerInvariant();
+        if (ext == ".bat" || ext == ".ps1" || ext == ".vbs" || ext == ".lnk" || ext == ".bak" || ext == ".log")
+        {
+            return true;
+        }
+        return false;
+    }
+
     private void ServeStaticFile(NetworkStream stream, string urlPath, bool headOnly)
     {
-        string decoded = Uri.UnescapeDataString(urlPath ?? "/");
+        string decoded;
+        try
+        {
+            decoded = Uri.UnescapeDataString(urlPath ?? "/");
+        }
+        catch
+        {
+            WriteResponse(stream, 400, "Bad Request", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Bad Request"), "no-cache", headOnly);
+            return;
+        }
         if (decoded == "/" || string.IsNullOrEmpty(decoded)) decoded = "/index.html";
         decoded = decoded.TrimStart('/').Replace('/', '\\');
 
-        string fileNameOnly = Path.GetFileName(decoded);
-        if (fileNameOnly.StartsWith(".") || decoded.StartsWith(".git", StringComparison.OrdinalIgnoreCase) || decoded.StartsWith("_update_", StringComparison.OrdinalIgnoreCase))
+        string fullPath;
+        try
         {
-            WriteResponse(stream, 403, "Forbidden", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Forbidden"), "no-cache");
+            fullPath = Path.GetFullPath(Path.Combine(_appDir, decoded));
+        }
+        catch
+        {
+            WriteResponse(stream, 403, "Forbidden", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Forbidden"), "no-cache", headOnly);
             return;
         }
 
-        string fullPath = Path.GetFullPath(Path.Combine(_appDir, decoded));
-        if (!fullPath.StartsWith(_appDir + "\\", StringComparison.OrdinalIgnoreCase) &&
-            !fullPath.Equals(_appDir, StringComparison.OrdinalIgnoreCase))
+        string rootPrefix = _appDir + "\\";
+        if (!fullPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
         {
-            WriteResponse(stream, 403, "Forbidden", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Forbidden"), "no-cache");
+            WriteResponse(stream, 403, "Forbidden", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Forbidden"), "no-cache", headOnly);
+            return;
+        }
+
+        string relCanonical = fullPath.Substring(rootPrefix.Length);
+        if (IsBlockedRelativePath(relCanonical))
+        {
+            WriteResponse(stream, 403, "Forbidden", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Forbidden"), "no-cache", headOnly);
             return;
         }
 
         if (!File.Exists(fullPath))
         {
-            WriteResponse(stream, 404, "Not Found", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Not Found"), "no-cache");
+            WriteResponse(stream, 404, "Not Found", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Not Found"), "no-cache", headOnly);
             return;
         }
 
@@ -1512,7 +1624,7 @@ public class ChurchBridgeServer
         string mime = GetMimeType(ext);
         bool isImmutableAsset =
             (ext == ".woff2" || ext == ".woff" || ext == ".ttf" || ext == ".ico") ||
-            (ext == ".webp" && decoded.StartsWith("sheets\\", StringComparison.OrdinalIgnoreCase));
+            (ext == ".webp" && relCanonical.StartsWith("sheets\\", StringComparison.OrdinalIgnoreCase));
         string cacheControl = isImmutableAsset ? "public, max-age=86400" : "no-cache";
 
         byte[] data = headOnly ? new byte[0] : File.ReadAllBytes(fullPath);
@@ -1562,7 +1674,7 @@ public class ChurchBridgeServer
         WriteResponse(stream, code, code == 200 ? "OK" : "Error", "application/json; charset=utf-8", bytes, "no-store");
     }
 
-    private static void WriteResponse(NetworkStream stream, int code, string reason, string contentType, byte[] body, string cacheControl)
+    private static void WriteResponse(NetworkStream stream, int code, string reason, string contentType, byte[] body, string cacheControl, bool omitBody = false)
     {
         StringBuilder sb = new StringBuilder();
         sb.Append("HTTP/1.1 ").Append(code).Append(" ").Append(reason).Append("\r\n");
@@ -1572,7 +1684,7 @@ public class ChurchBridgeServer
         sb.Append("Connection: close\r\n\r\n");
         byte[] hdr = Encoding.ASCII.GetBytes(sb.ToString());
         stream.Write(hdr, 0, hdr.Length);
-        if (body.Length > 0)
+        if (!omitBody && body.Length > 0)
         {
             stream.Write(body, 0, body.Length);
         }
@@ -1634,6 +1746,10 @@ public class ChurchBridgeServer
         }
 
         const long maxBodyBytes = 128L * 1024 * 1024;
+        if (contentLen < 0)
+        {
+            return false;
+        }
         if (contentLen > maxBodyBytes)
         {
             payloadTooLarge = true;
@@ -1648,7 +1764,7 @@ public class ChurchBridgeServer
             while (offset < lenInt)
             {
                 int r = stream.Read(body, offset, lenInt - offset);
-                if (r <= 0) break;
+                if (r <= 0) return false;
                 offset += r;
             }
         }

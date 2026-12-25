@@ -63,6 +63,7 @@
       showSlideCounter: true,    // 좌하단 1/N 진행 카운터 표시
       sheetBrightness: 1.0,      // 0.55 ~ 1.20
       sheetArtV2Migrated: true,
+      sheetArtV3QueueMigrated: true,
       preferredMonitorIndex: -1, // -1: 확장 모니터 자동 선택
       screenFullscreenMode: 'auto' // 'auto' | 'full' | 'window'
     }
@@ -78,6 +79,10 @@
   let dragQueueFromIdx = -1;
   let pptLabelMemory = {}; // 파일명+슬라이드수 기준 첫구절 표시 영구 기억 맵 (IndexedDB)
   let isAnalyzingPpt = false;
+  let quickRenameDirty = false;
+  let draftAlertPosition = 'bottom';
+  let draftAlertDurationSec = 30;
+  let draftWaitBadge = '주일 예배 안내';
 
   /* ========================================================================
      2. DOM 참조
@@ -1250,6 +1255,7 @@
       card.addEventListener('click', () => {
         state.viewingItemIndex = idx;
         state.isQuickRenameMode = false;
+        quickRenameDirty = false;
         renderQueue();
         renderDeck();
       });
@@ -1429,6 +1435,7 @@
         if (!curItem) return;
         const val = inp.value.trim();
         if (!val) return;
+        quickRenameDirty = true;
         const synced = applyRenameWithDuplicateSync(curItem.sections, sIdx, val);
         if (synced > 0) {
           // 같은 그림(후렴)을 쓰는 다른 카드의 입력칸도 실시간 동기화
@@ -1455,18 +1462,24 @@
             nextInp.select();
           } else {
             const curItem = state.queue[state.viewingItemIndex];
-            if (curItem) {
+            const hadChanges = quickRenameDirty;
+            quickRenameDirty = false;
+            if (curItem && hadChanges) {
               saveLabelMemoryForItem(curItem, true);
               saveToCustomLibrary(curItem);
             }
             state.isQuickRenameMode = false;
             renderDeck();
-            showToast('✅ 첫 구절 표시를 저장하고 [내 교회 보관함]에도 자동 반영했습니다!');
+            if (hadChanges) {
+              showToast('✅ 첫 구절 표시를 저장하고 [내 교회 보관함]에도 자동 반영했습니다!');
+            }
           }
         } else if (e.key === 'Escape') {
           e.preventDefault();
           const curItem = state.queue[state.viewingItemIndex];
-          if (curItem) {
+          const hadChanges = quickRenameDirty;
+          quickRenameDirty = false;
+          if (curItem && hadChanges) {
             saveLabelMemoryForItem(curItem, true);
             saveToCustomLibrary(curItem);
           }
@@ -1483,6 +1496,7 @@
       pill.title = '더블클릭하면 이 절의 첫 구절 표시를 바로 바꿀 수 있습니다';
       pill.addEventListener('dblclick', (e) => {
         e.stopPropagation();
+        quickRenameDirty = false;
         state.isQuickRenameMode = true;
         renderDeck();
         const targetInp = elVerseGrid.querySelector(`input[data-quick-rename-idx="${sIdx}"]`);
@@ -2088,6 +2102,10 @@
     if (state.liveSlideIndex > 0) {
       goLive(state.liveItemIndex, state.liveSlideIndex - 1);
     } else if (state.liveItemIndex > 0) {
+      if (state.screenSettings.stopAtSongEnd !== false) {
+        showToast('🛡️ 이 곡의 첫 번째 절입니다. 이전 순서는 좌측 목록에서 선택해 주세요.');
+        return;
+      }
       const prevItem = state.queue[state.liveItemIndex - 1];
       const lastIdx = Math.max(0, (prevItem.sections ? prevItem.sections.length : 1) - 1);
       goLive(state.liveItemIndex - 1, lastIdx);
@@ -2741,18 +2759,18 @@
 
     if (isPrefixTruncated) {
       const wasSheet = item.sections.some((s) => s.displayType === 'image');
-      const darkTheme = item.sections.some((s) => s.imageTheme === 'dark-sheet') ? 'dark-sheet' : 'normal';
+      const keepOriginalTheme = item.sections.some((s) => s.imageTheme === 'original') ? 'original' : 'normal';
       const rebuilt = buildSectionsFromHymnSlides(hymn.slides, hymn.versesOld, hymn.sheets, hymn.verseStarts);
       if (wasSheet) {
         rebuilt.forEach((s) => {
           if (s.slideImage) {
             s.displayType = 'image';
-            if (darkTheme === 'dark-sheet') s.imageTheme = 'dark-sheet';
+            if (keepOriginalTheme === 'original') s.imageTheme = 'original';
           }
         });
       }
       item.sections = rebuilt;
-      if (isOldHymn && Array.isArray(hymn.versesOld) && hymn.versesOld.length === hymn.slides.length) {
+      if (isOldHymn && !wasSheet && Array.isArray(hymn.versesOld) && hymn.versesOld.length === hymn.slides.length) {
         item.hymnVersion = 'old';
       }
       return true;
@@ -3658,8 +3676,17 @@
           if (savedCustom) {
             const copy = clone(savedCustom);
             repairTruncatedHymnItem(copy);
-            if (startAsSheet) {
-              (copy.sections || []).forEach((s) => { if (s.slideImage) s.displayType = 'image'; });
+            (copy.sections || []).forEach((s) => {
+              if (startAsSheet) {
+                if (s.slideImage) s.displayType = 'image';
+              } else if (s.lyricsNew || s.lyricsOld) {
+                s.displayType = 'text';
+              }
+            });
+            if (startAsSheet && hasOldVerses) {
+              copy.hymnVersion = 'new';
+            } else if (!startAsSheet && hasOldVerses) {
+              copy.hymnVersion = 'old';
             }
             return copy;
           }
@@ -3677,7 +3704,8 @@
             title: fullTitle,
             category: '구찬송가',
             layoutType: 'text',
-            hymnVersion: hasOldVerses ? 'old' : 'new',
+            // 공식 4K 악보는 새가사 음절 기준이므로 악보 모드 시 'new'로 일치시키고, 가사만 모드 시 구가사('old') 즉시 표시
+            hymnVersion: (hasOldVerses && !startAsSheet) ? 'old' : 'new',
             sections
           };
         };
@@ -4226,12 +4254,13 @@
 
     if (mode === 'text-only') {
       if (hasText) {
+        const isDistinctForegroundOrRender = hasImg && (sl.isBridgeExactRender || !sl.bgImage || sl.slideImage !== sl.bgImage);
         return {
           name: sl.name,
           displayType: 'text',
           lyricsNew: sl.lyricsNew,
-          slideImage: hasImg ? sl.slideImage : '',
-          imageKey: sl.imageKey || '',
+          slideImage: isDistinctForegroundOrRender ? sl.slideImage : '',
+          imageKey: isDistinctForegroundOrRender ? (sl.imageKey || '') : '',
           imageTheme: sl.isBridgeExactRender ? 'original' : 'normal',
           bgImage: '',
           useSlideBg: false
@@ -4550,9 +4579,10 @@
   }
 
   async function restoreFullBackupObject(parsed) {
-    const songs = Array.isArray(parsed.customSongs) ? parsed.customSongs : [];
-    const bgs = Array.isArray(parsed.customWorshipBgs) ? parsed.customWorshipBgs : [];
-    const qList = Array.isArray(parsed.queue) ? parsed.queue : [];
+    const isValidSongObj = (it) => Boolean(it && typeof it === 'object' && Array.isArray(it.sections) && it.sections.length > 0);
+    const songs = Array.isArray(parsed.customSongs) ? parsed.customSongs.filter((s) => s && s.id && isValidSongObj(s)) : [];
+    const bgs = Array.isArray(parsed.customWorshipBgs) ? parsed.customWorshipBgs.filter((b) => b && b.id && b.src) : [];
+    const qList = Array.isArray(parsed.queue) ? parsed.queue.filter(isValidSongObj) : [];
     const hasSettings = Boolean(parsed.screenSettings && typeof parsed.screenSettings === 'object');
 
     const ok = await askConfirm({
@@ -4563,20 +4593,32 @@
     });
     if (!ok) return;
 
+    const remaster = window.ChurchSheetRemaster;
+    const normalizeLegacySheetThemes = (it) => {
+      if (!remaster || !it || !Array.isArray(it.sections)) return;
+      it.sections.forEach((sec) => {
+        if (sec.slideImage && remaster.isBuiltInSheetUrl(sec.slideImage) && (sec.imageTheme === 'dark-sheet' || sec.imageTheme === 'warm-sheet')) {
+          sec.imageTheme = 'normal';
+        }
+      });
+    };
+
     // 1) 내 교회 보관함 병합 저장
     for (const song of songs) {
-      if (!song || !song.id) continue;
-      await window.ChurchStorage.saveCustomSong(song);
-      const idx = state.customSongs.findIndex((x) => x.id === song.id);
-      if (idx >= 0) state.customSongs[idx] = song;
-      else state.customSongs.unshift(song);
+      const safeSong = clone(song);
+      repairTruncatedHymnItem(safeSong);
+      normalizeLegacySheetThemes(safeSong);
+      await window.ChurchStorage.saveCustomSong(safeSong);
+      const idx = state.customSongs.findIndex((x) => x.id === safeSong.id);
+      if (idx >= 0) state.customSongs[idx] = safeSong;
+      else state.customSongs.unshift(safeSong);
     }
 
     // 2) 추가 예배 화보 병합 저장
     if (bgs.length > 0) {
       const existingMap = new Map((state.customWorshipBgs || []).map((b) => [b.id, b]));
       bgs.forEach((b) => {
-        if (b && b.id && b.src) existingMap.set(b.id, b);
+        existingMap.set(b.id, b);
       });
       state.customWorshipBgs = Array.from(existingMap.values());
       await persistCustomWorshipBgs();
@@ -4592,6 +4634,8 @@
     if (hasSettings) {
       const merged = Object.assign({}, state.screenSettings, parsed.screenSettings);
       if (merged.sheetStyle === 'dark' || merged.sheetStyle === 'warm') merged.sheetStyle = 'art';
+      merged.sheetArtV2Migrated = true;
+      merged.sheetArtV3QueueMigrated = true;
       const activeCustom = state.customWorshipBgs.find((b) => b.id === merged.sheetBgPreset) || null;
       merged.activeCustomSheetBg = activeCustom
         ? { id: activeCustom.id, name: activeCustom.name, mode: activeCustom.mode, src: activeCustom.src }
@@ -4601,16 +4645,23 @@
     if (parsed.appMode === 'full' || parsed.appMode === 'simple') {
       state.appMode = parsed.appMode;
     }
+    if (remaster && remaster.clearRenderedCache) {
+      remaster.clearRenderedCache();
+    }
     persistSettings();
 
-    // 5) 예배 순서 복원
+    // 5) 예배 순서 복원 (즉시 영구 저장 보장)
     if (qList.length > 0) {
-      state.queue = qList.map((it) => Object.assign({}, it, { queueId: it.queueId || queueItemId() }));
-      state.queue.forEach((it) => repairTruncatedHymnItem(it));
+      state.queue = qList.map((it) => Object.assign({}, clone(it), { queueId: it.queueId || queueItemId() }));
+      state.queue.forEach((it) => {
+        repairTruncatedHymnItem(it);
+        normalizeLegacySheetThemes(it);
+      });
       state.viewingItemIndex = 0;
       state.liveItemIndex = -1;
       state.liveSlideIndex = -1;
-      persistQueueDebounced();
+      clearTimeout(saveQueueTimer);
+      await window.ChurchStorage.kvSet('cuesheet', state.queue);
     }
 
     setAppMode(state.appMode, false);
@@ -4741,11 +4792,13 @@
     if (!alertBannerDialog) return;
     const inp = document.getElementById('alertMsgInput');
     if (inp && state.urgentAlert.text) inp.value = state.urgentAlert.text;
+    draftAlertPosition = state.urgentAlert.position === 'top' ? 'top' : 'bottom';
+    draftAlertDurationSec = Number(state.urgentAlert.durationSec ?? 30);
     document.querySelectorAll('#alertPositionRow .chip-btn').forEach((b) => {
-      b.classList.toggle('active', b.dataset.alertPos === (state.urgentAlert.position || 'bottom'));
+      b.classList.toggle('active', b.dataset.alertPos === draftAlertPosition);
     });
     document.querySelectorAll('#alertDurationRow .chip-btn').forEach((b) => {
-      b.classList.toggle('active', Number(b.dataset.alertSec) === Number(state.urgentAlert.durationSec ?? 30));
+      b.classList.toggle('active', Number(b.dataset.alertSec) === draftAlertDurationSec);
     });
     if (elAlertDialogStatusMsg) elAlertDialogStatusMsg.hidden = true;
     syncAlertBannerUI();
@@ -4827,6 +4880,7 @@
     if (!waitScreenDialog) return;
     const mode = state.waitScreen.mode || 'countdown';
     const mins = Number(state.waitScreen.minutes) || 5;
+    draftWaitBadge = state.waitScreen.badge || '주일 예배 안내';
     document.querySelectorAll('#waitModeRow .chip-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.waitMode === mode);
     });
@@ -4919,7 +4973,11 @@
 
   async function persistCustomWorshipBgs() {
     syncCustomWorshipBgRegistry();
-    await window.ChurchStorage.kvSet('custom_worship_bgs', state.customWorshipBgs);
+    const ok = await window.ChurchStorage.kvSet('custom_worship_bgs', state.customWorshipBgs);
+    if (ok === false) {
+      showToast('⚠️ 저장 공간이 부족해 예배 화보를 디스크에 저장하지 못했습니다.');
+    }
+    return ok !== false;
   }
 
   function buildNextUsageOrder(presetId) {
@@ -5580,18 +5638,23 @@
     elBtnQuickRenameMode.addEventListener('click', async () => {
       if (state.viewingItemIndex < 0) return;
       const curItem = state.queue[state.viewingItemIndex];
-      state.isQuickRenameMode = !state.isQuickRenameMode;
+      const entering = !state.isQuickRenameMode;
+      const hadChanges = quickRenameDirty;
+      state.isQuickRenameMode = entering;
+      quickRenameDirty = false;
       renderDeck();
-      if (state.isQuickRenameMode) {
+      if (entering) {
         const firstInp = elVerseGrid.querySelector('input[data-quick-rename-idx="0"]');
         if (firstInp) { firstInp.focus(); firstInp.select(); }
         showToast('🏷️ 각 슬라이드 첫 구절을 적고 Enter를 누르세요 (같은 후렴 그림은 자동 동기화됩니다).');
-      } else {
+      } else if (hadChanges) {
         if (curItem) {
           saveLabelMemoryForItem(curItem, true);
           await saveToCustomLibrary(curItem);
         }
         showToast('✅ 첫 구절 표시를 저장하고 [내 교회 보관함]에도 자동 반영했습니다!');
+      } else {
+        showToast('🏷️ 첫 구절 표시 입력을 종료했습니다.');
       }
     });
     document.getElementById('btnEditCurrentItem').addEventListener('click', () => {
@@ -5784,13 +5847,13 @@
     });
     document.querySelectorAll('#alertPositionRow .chip-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        state.urgentAlert.position = btn.dataset.alertPos === 'top' ? 'top' : 'bottom';
+        draftAlertPosition = btn.dataset.alertPos === 'top' ? 'top' : 'bottom';
         document.querySelectorAll('#alertPositionRow .chip-btn').forEach((b) => b.classList.toggle('active', b === btn));
       });
     });
     document.querySelectorAll('#alertDurationRow .chip-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        state.urgentAlert.durationSec = parseInt(btn.dataset.alertSec || '30', 10);
+        draftAlertDurationSec = parseInt(btn.dataset.alertSec || '30', 10);
         document.querySelectorAll('#alertDurationRow .chip-btn').forEach((b) => b.classList.toggle('active', b === btn));
       });
     });
@@ -5799,7 +5862,7 @@
     const alertMsgInput = document.getElementById('alertMsgInput');
     const triggerSendAlert = () => {
       const txt = alertMsgInput ? alertMsgInput.value : '';
-      if (sendUrgentAlert(txt, state.urgentAlert.position, state.urgentAlert.durationSec)) {
+      if (sendUrgentAlert(txt, draftAlertPosition, draftAlertDurationSec)) {
         if (alertBannerDialog && alertBannerDialog.open) alertBannerDialog.close();
         showToast('📣 긴급 알림 배너를 송출했습니다.');
       }
@@ -5837,9 +5900,17 @@
         if (timeInp) timeInp.value = '';
       });
     });
+    const waitTimeInpEl = document.getElementById('waitTargetTimeInput');
+    if (waitTimeInpEl) {
+      waitTimeInpEl.addEventListener('input', () => {
+        if (waitTimeInpEl.value) {
+          document.querySelectorAll('#waitPresetMinRow .chip-btn').forEach((b) => b.classList.remove('active'));
+        }
+      });
+    }
     document.querySelectorAll('#waitTitlePresetRow .chip-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        state.waitScreen.badge = btn.dataset.waitBadge || '예배 안내';
+        draftWaitBadge = btn.dataset.waitBadge || '예배 안내';
         const titleInp = document.getElementById('waitTitleInput');
         if (titleInp && btn.dataset.waitTitle) titleInp.value = btn.dataset.waitTitle;
       });
@@ -5858,7 +5929,7 @@
           mode: activeModeBtn ? (activeModeBtn.dataset.waitMode || 'countdown') : 'countdown',
           minutes: activeMinBtn ? parseInt(activeMinBtn.dataset.waitMin || '5', 10) : 5,
           targetTimeStr: timeInp ? timeInp.value : '',
-          badge: state.waitScreen.badge || '주일 예배 안내',
+          badge: draftWaitBadge || '주일 예배 안내',
           title: titleInp ? titleInp.value : '',
           subtitle: subInp ? subInp.value : '',
           showClock: chkClock ? chkClock.checked : true
@@ -5882,7 +5953,16 @@
     bgInput.addEventListener('change', async () => {
       const file = bgInput.files && bgInput.files[0];
       if (!file) return;
-      const dataUrl = await window.ChurchImporter.optimizeImageDataUrl(file, 1920, 1080);
+      let dataUrl = '';
+      try {
+        dataUrl = await window.ChurchImporter.optimizeImageDataUrl(file, 1920, 1080);
+      } catch (_) {
+        dataUrl = '';
+      }
+      if (!dataUrl) {
+        showToast('⚠️ 선택한 이미지를 읽지 못했습니다. 손상되었거나 지원하지 않는 형식입니다.');
+        return;
+      }
       applySettingsChange({ customBgImage: dataUrl }, true);
       showToast('🖼️ 교회 배경 이미지를 적용했습니다.');
     });
@@ -6082,6 +6162,7 @@
         if (!okApply) return;
 
         updateBusy = true;
+        const prevApplyLabel = btnVer.textContent;
         btnVer.textContent = '⏳ 적용 중...';
         try {
           const res = await fetch('/api/update/apply', { method: 'POST' });
@@ -6107,8 +6188,10 @@
             waitForBridgeAndReload();
             return;
           }
+          btnVer.textContent = prevApplyLabel;
           showToast('⚠️ 업데이트 적용 실패: ' + ((data && data.error) || '알 수 없는 오류'));
         } catch (err) {
+          btnVer.textContent = prevApplyLabel;
           showToast('⚠️ 업데이트 요청 오류: ' + (err && err.message ? err.message : '연결 실패'));
         } finally {
           updateBusy = false;
@@ -6211,18 +6294,22 @@
       state.queue = savedQueue.map((it) => Object.assign({}, it, { queueId: it.queueId || queueItemId() }));
       let repairedAny = false;
       const remaster = window.ChurchSheetRemaster;
-      const needQueueArtMigration = !(savedSettings && savedSettings.screenSettings && savedSettings.screenSettings.sheetArtV3QueueMigrated);
+      // 기존 v1.0/v1.1.0 업그레이드 PC에서만 1회 실행 (신규 설치 PC의 '가사만' 선택을 덮어쓰지 않도록 보호!)
+      const needQueueArtMigration = Boolean(
+        savedSettings &&
+        savedSettings.screenSettings &&
+        !savedSettings.screenSettings.sheetArtV3QueueMigrated
+      );
       state.queue.forEach((it) => {
         if (repairTruncatedHymnItem(it)) repairedAny = true;
-        // 기존에 담아둔 내장 찬송가들도 별도 클릭 없이 기본 '예배 화보'를 즉시 따르도록 1회 자동 정규화 (외부 PPT 원본은 100% 보호!)
-        if (needQueueArtMigration && remaster && Array.isArray(it.sections)) {
+        if (remaster && Array.isArray(it.sections)) {
           it.sections.forEach((sec) => {
             if (sec.slideImage && remaster.isBuiltInSheetUrl(sec.slideImage)) {
-              if (sec.displayType !== 'image') {
+              if (needQueueArtMigration && sec.displayType !== 'image') {
                 sec.displayType = 'image';
                 repairedAny = true;
               }
-              if (sec.imageTheme && sec.imageTheme !== 'normal') {
+              if (sec.imageTheme === 'dark-sheet' || sec.imageTheme === 'warm-sheet' || (needQueueArtMigration && sec.imageTheme && sec.imageTheme !== 'normal')) {
                 sec.imageTheme = 'normal';
                 repairedAny = true;
               }

@@ -227,7 +227,7 @@
     return null;
   }
 
-  function extractVerseHeaderAndCleanBody(rawText) {
+  function extractVerseHeaderAndCleanBody(rawText, stripF5 = true) {
     const lines = (rawText || '')
       .split('\n')
       .map((l) => l.trim())
@@ -237,7 +237,7 @@
 
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
-      if (isF5NavTextLine(l, false)) continue;
+      if (stripF5 && isF5NavTextLine(l, false)) continue;
 
       // 상단 작은 장수 표식 (예: '100 장', '337장') — 가사 본문에서 제외 (단, 표지 단독 슬라이드는 유지)
       if (i <= 1 && lines.length >= 2 && /^(?:새찬송가\s*|통일\s*|찬송가\s*)?\d{1,3}\s*장$/.test(l)) continue;
@@ -1407,8 +1407,10 @@
     });
 
     const repeatedNavHints = Array.isArray(data.repeatedNavHints) ? data.repeatedNavHints.slice() : [];
-    // 교차 슬라이드 F5 텍스트 잔여물 2차 정리 + 반복 하단 힌트 수집
-    scrubF5NoiseAcrossSlides(rawSlides, repeatedNavHints);
+    // 교차 슬라이드 F5 텍스트 잔여물 2차 정리 + 반복 하단 힌트 수집 (사용자가 F5 제거를 켠 경우에만 적용)
+    if (options.hideF5Buttons !== false) {
+      scrubF5NoiseAcrossSlides(rawSlides, repeatedNavHints);
+    }
 
     const title = stripExt(file.name);
     const labelReport = assignSmartVerseLabels(rawSlides, {
@@ -1841,14 +1843,14 @@
           const fallbackLines = [];
           for (const t of tNodes) {
             const val = (t.textContent || '').trim();
-            if (val && !isF5NavTextLine(val, false)) fallbackLines.push(val);
+            if (val && (!hideF5 || !isF5NavTextLine(val, false))) fallbackLines.push(val);
           }
           if (fallbackLines.length > 0) paragraphs.push(fallbackLines.join(' '));
         }
       }
 
       const rawExtractedText = paragraphs.join('\n').replace(/\n{3,}/g, '\n\n').trim();
-      const cleanedParts = extractVerseHeaderAndCleanBody(rawExtractedText);
+      const cleanedParts = extractVerseHeaderAndCleanBody(rawExtractedText, hideF5);
       const extractedText = cleanedParts.lyrics;
 
       // 1) 슬라이드 자체 배경 이미지 (<p:bg>) 탐색
@@ -1965,7 +1967,9 @@
 
     // 교차 슬라이드 반복 F5 버튼 텍스트 추가 정리 + 힌트 수집
     const repeatedNavHints = [];
-    f5FilteredCount += scrubF5NoiseAcrossSlides(slides, repeatedNavHints);
+    if (hideF5) {
+      f5FilteredCount += scrubF5NoiseAcrossSlides(slides, repeatedNavHints);
+    }
     slides.forEach((sl) => {
       const isMostlyImage = Boolean(sl.slideImage) && (sl.lyricsNew || '').replace(/\s+/g, '').length < 6;
       sl.displayType = isMostlyImage ? 'image' : 'text';
@@ -2165,7 +2169,8 @@
       .trim();
   }
 
-  async function parseLegacyPptFile(file) {
+  async function parseLegacyPptFile(file, options = {}) {
+    const hideF5 = options.hideF5Buttons !== false;
     const buffer = await file.arrayBuffer();
     const streams = readOle2Streams(buffer);
     const pptDoc = streams.get('powerpoint document');
@@ -2403,7 +2408,7 @@
 
     // 교차 슬라이드 F5 버튼 텍스트(1-90, ①②③, 1/16 등) 자동 정리 + 절 자동 인식
     const repeatedNavHintsLegacy = [];
-    const f5RemovedLegacy = scrubF5NoiseAcrossSlides(slides, repeatedNavHintsLegacy);
+    const f5RemovedLegacy = hideF5 ? scrubF5NoiseAcrossSlides(slides, repeatedNavHintsLegacy) : 0;
     slides.forEach((sl) => {
       const isImgOnly = Boolean(sl.slideImage) && (sl.lyricsNew || '').replace(/\s+/g, '').length < 6;
       sl.displayType = isImgOnly ? 'image' : 'text';

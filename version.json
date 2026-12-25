@@ -1,8 +1,8 @@
 {
-    "build":  9,
-    "version":  "1.1.7",
-    "releasedAt":  "2026-12-22T21:14:28.3995818+09:00",
+    "build":  10,
+    "version":  "1.1.8",
+    "releasedAt":  "2026-12-25T13:21:07.4057702+09:00",
     "app":  "ChurchLyricsLive",
-    "tag":  "v1.1.7",
-    "notes":  "예배 화보 배경 24시간 브라우저 캐시 해소 (local-bridge 배경 no-cache 전환 · 수정 화보 2종 ?v=2 캐시버스터 적용)"
+    "tag":  "v1.1.8",
+    "notes":  "최종 정밀점검 15건 전수 수리 (브리지 v5 보안·HTTP 규격·신규PC 가사만 보존·구찬송가/편집기/모달/PPT 파서·배치 ASCII 정합)"
 }

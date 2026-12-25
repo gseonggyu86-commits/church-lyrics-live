@@ -55,6 +55,7 @@
         const req = tx.objectStore(STORE_KV).get(key);
         req.onsuccess = () => resolve(req.result !== undefined ? req.result : fallbackValue);
         req.onerror = () => resolve(fallbackValue);
+        tx.onabort = () => resolve(fallbackValue);
       } catch (_) {
         resolve(fallbackValue);
       }
@@ -66,8 +67,10 @@
     if (!db) {
       try {
         localStorage.setItem('cll_' + key, JSON.stringify(value));
-      } catch (_) {}
-      return;
+        return true;
+      } catch (_) {
+        return false;
+      }
     }
     return new Promise((resolve) => {
       try {
@@ -75,6 +78,7 @@
         tx.objectStore(STORE_KV).put(value, key);
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
       } catch (_) {
         resolve(false);
       }
@@ -96,6 +100,7 @@
         const req = tx.objectStore(STORE_CUSTOM_SONGS).getAll();
         req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
         req.onerror = () => resolve([]);
+        tx.onabort = () => resolve([]);
       } catch (_) {
         resolve([]);
       }
@@ -111,8 +116,10 @@
       else list.unshift(song);
       try {
         localStorage.setItem('cll_custom_songs', JSON.stringify(list));
-      } catch (_) {}
-      return true;
+        return true;
+      } catch (_) {
+        return false;
+      }
     }
     return new Promise((resolve) => {
       try {
@@ -120,6 +127,7 @@
         tx.objectStore(STORE_CUSTOM_SONGS).put(song);
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
       } catch (_) {
         resolve(false);
       }
@@ -132,8 +140,10 @@
       const list = (await getAllCustomSongs()).filter((x) => x.id !== songId);
       try {
         localStorage.setItem('cll_custom_songs', JSON.stringify(list));
-      } catch (_) {}
-      return true;
+        return true;
+      } catch (_) {
+        return false;
+      }
     }
     return new Promise((resolve) => {
       try {
@@ -141,6 +151,7 @@
         tx.objectStore(STORE_CUSTOM_SONGS).delete(songId);
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
       } catch (_) {
         resolve(false);
       }

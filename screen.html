@@ -696,14 +696,15 @@
         sheetRemasterCanvas.classList.remove('file-fallback-bright', 'file-fallback-night');
 
         if (isImageSlide) {
-          let effectiveStyle = currentSettings.sheetStyle || 'art';
-          if (data.imageTheme === 'art-sheet') effectiveStyle = 'art';
-          else if (data.imageTheme === 'dark-sheet') effectiveStyle = 'dark';
-          else if (data.imageTheme === 'warm-sheet') effectiveStyle = 'warm';
-          else if (data.imageTheme === 'original') effectiveStyle = 'bright';
-
           const remaster = window.ChurchSheetRemaster;
           const isBuiltInHymnSheet = Boolean(remaster && remaster.isBuiltInSheetUrl(data.slideImage));
+
+          let effectiveStyle = currentSettings.sheetStyle || 'art';
+          if (data.imageTheme === 'original') effectiveStyle = 'bright';
+          else if (data.imageTheme === 'art-sheet') effectiveStyle = 'art';
+          else if (data.imageTheme === 'dark-sheet') effectiveStyle = isBuiltInHymnSheet ? 'art' : 'dark';
+          else if (data.imageTheme === 'warm-sheet') effectiveStyle = isBuiltInHymnSheet ? 'art' : 'warm';
+
           const use4kRemaster = isBuiltInHymnSheet && effectiveStyle !== 'bright';
 
           if (use4kRemaster) {
